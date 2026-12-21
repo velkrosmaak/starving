@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="auth-card">
+  <p class="eyebrow">Self-hosted shopping list</p>
+  <h1>Sign in</h1>
+  <p class="muted">Use your email to access the shared list.</p>
+
+  {% if auth_mode == 'cloudflare' %}
+    <div class="notice notice-warn">
+      This app is configured for <strong>Cloudflare Access</strong>. You should be authenticated by Cloudflare before reaching this page.
+      If you see this, check your Access policy or the tunnel configuration.
+    </div>
+  {% else %}
+    {% if error %}
+      <div class="notice notice-error">{{ error }}</div>
+    {% endif %}
+
+    <form method="post" action="/login" class="stack-form">
+      <label class="field">
+        <span>Email</span>
+        <input type="email" name="email" required autocomplete="email" placeholder="you@example.com">
+      </label>
+      <label class="field">
+        <span>Password</span>
+        <input type="password" name="password" required autocomplete="current-password" placeholder="Your password">
+      </label>
+      <button class="btn btn-primary" type="submit">Sign in</button>
+    </form>
+
+    <p class="muted small mt-16">No account yet? <a class="link" href="/register">Create one</a>.</p>
+  {% endif %}
+</section>
+{% endblock %}

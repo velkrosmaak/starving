@@ -1,0 +1,132 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="page-head">
+  <div>
+    <p class="eyebrow">The shared list</p>
+    <h1>Shopping list</h1>
+    <p class="muted">One list for everyone. Add items, tick them off, and it sorts itself.</p>
+  </div>
+</section>
+
+<section class="panel add-panel">
+  <form method="post" action="/items/add" class="add-form">
+    <label class="field field-grow">
+      <span>Add an item</span>
+      <input type="text" name="name" required maxlength="120" placeholder="e.g. Potatoes, milk, croissants…" autofocus>
+    </label>
+    <label class="field field-qty">
+      <span>Qty</span>
+      <input type="number" name="quantity" min="1" max="99" value="1">
+    </label>
+    <button class="btn btn-primary" type="submit">Add</button>
+  </form>
+  <p class="hint">Tip: we’ll try to grab a product photo (Tesco first) and auto-sort it into the right aisle.</p>
+</section>
+
+{% if popular %}
+<section class="panel">
+  <div class="panel-head">
+    <div>
+      <h2 class="panel-title">Your regulars</h2>
+      <p class="muted small">Quick-add based on what you buy most often on this list.</p>
+    </div>
+  </div>
+  <div class="chips">
+    {% for p in popular %}
+      <form method="post" action="/items/add" class="chip-form">
+        <input type="hidden" name="name" value="{{ p.name }}">
+        <input type="hidden" name="quantity" value="1">
+        <button type="submit" class="chip" title="Add {{ p.name }}">
+          {% if p.image_url %}
+            <img class="chip-img" src="{{ p.image_url }}" alt="" loading="lazy">
+          {% else %}
+            <span class="chip-dot" aria-hidden="true"></span>
+          {% endif %}
+          <span class="chip-name">{{ p.name }}</span>
+          <span class="chip-count">×{{ p.count }}</span>
+        </button>
+      </form>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+
+<section class="panel list-panel">
+  <div class="panel-head list-panel-head">
+    <div>
+      <h2 class="panel-title">Current list</h2>
+      <p class="muted small">
+        {% set total = namespace(n=0) %}
+        {% for g in groups %}{% set total.n = total.n + g['items']|length %}{% endfor %}
+        {{ total.n }} item{{ '' if total.n == 1 else 's' }}
+      </p>
+    </div>
+    <form method="post" action="/items/clear-checked" onsubmit="return confirm('Remove all checked items?');">
+      <button class="btn btn-ghost btn-small" type="submit">Clear checked</button>
+    </form>
+  </div>
+
+  {% if not groups %}
+    <div class="empty">
+      <div class="empty-icon" aria-hidden="true">🧺</div>
+      <h3>Your list is empty</h3>
+      <p class="muted">Add something above, or tap a regular when you have some history.</p>
+    </div>
+  {% else %}
+    <div class="groups">
+      {% for group in groups %}
+        <div class="group {% if group.checked %}group-checked{% endif %}">
+          <div class="group-head">
+            <h3 class="group-name">{{ group.name }}</h3>
+            <span class="group-count">{{ group['items']|length }}</span>
+          </div>
+          <ul class="items">
+            {% for item in group['items'] %}
+              <li class="item {% if item.checked %}is-checked{% endif %}">
+                <form method="post" action="/items/{{ item.id }}/toggle" class="toggle-form">
+                  <button class="checkbox" type="submit" aria-label="Toggle {{ item.name }}" aria-pressed="{{ 'true' if item.checked else 'false' }}">
+                    <span class="checkbox-box">{% if item.checked %}✓{% endif %}</span>
+                  </button>
+                </form>
+
+                <div class="item-thumb">
+                  {% if item.image_url %}
+                    <img src="{{ item.image_url }}" alt="" loading="lazy">
+                  {% else %}
+                    <div class="thumb-fallback" aria-hidden="true">{{ item.name[:1] | upper }}</div>
+                  {% endif %}
+                </div>
+
+                <div class="item-body">
+                  <div class="item-name-row">
+                    <span class="item-name">{{ item.name }}</span>
+                    {% if item.quantity and item.quantity > 1 %}
+                      <span class="qty-badge">×{{ item.quantity }}</span>
+                    {% endif %}
+                  </div>
+                  <div class="item-meta">
+                    <span class="meta-cat">{{ item.category }}</span>
+                    {% if item.added_by_email %}
+                      <span class="meta-dot" aria-hidden="true">·</span>
+                      <span class="meta-by">added by {{ item.added_by_email }}</span>
+                    {% endif %}
+                  </div>
+                </div>
+
+                <div class="item-actions">
+                  <form method="post" action="/items/{{ item.id }}/image-refresh" class="inline-form">
+                    <button class="icon-btn" type="submit" title="Refresh image" aria-label="Refresh image">↻</button>
+                  </form>
+                  <form method="post" action="/items/{{ item.id }}/delete" class="inline-form" onsubmit="return confirm('Delete {{ item.name }}?');">
+                    <button class="icon-btn icon-btn-danger" type="submit" title="Delete" aria-label="Delete">✕</button>
+                  </form>
+                </div>
+              </li>
+            {% endfor %}
+          </ul>
+        </div>
+      {% endfor %}
+    </div>
+  {% endif %}
+</section>
+{% endblock %}

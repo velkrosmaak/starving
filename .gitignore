@@ -1,0 +1,31 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Local env / secrets (keep examples)
+.env
+.env.*
+!.env.example
+!.env.*.example
+
+# Local database
+starving.db
+*.sqlite3
+/data/
+
+# Cloudflare tunnel real config/credentials (keep *.example.*)
+cloudflared/config.yml
+cloudflared/config.yaml
+cloudflared/*.json
+cloudflared/*.pem
+cloudflared/*.cert
+!cloudflared/*.example.yml
+!cloudflared/*.example.yaml
+!cloudflared/*.example.json
+
+# OS / editor
+.DS_Store
+.vscode/
+.idea/

@@ -1,0 +1,32 @@
+services:
+  app:
+    build: .
+    container_name: starving-app
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      # Safe defaults; can be overridden in .env
+      DATABASE_URL: ${DATABASE_URL:-sqlite:////data/starving.db}
+      AUTH_MODE: ${AUTH_MODE:-cloudflare}
+    volumes:
+      - starving_data:/data
+    expose:
+      - "8000"
+    # Uncomment for local debugging without cloudflared:
+    # ports:
+    #   - "8000:8000"
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: starving-cloudflared
+    restart: unless-stopped
+    depends_on:
+      - app
+    command: tunnel --config /etc/cloudflared/config.yml run
+    volumes:
+      - ./cloudflared:/etc/cloudflared:ro
+    # cloudflared makes an outbound connection; no inbound ports required.
+
+volumes:
+  starving_data:

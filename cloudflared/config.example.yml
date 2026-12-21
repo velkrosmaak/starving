@@ -1,0 +1,21 @@
+# Sample Cloudflare Tunnel config for Starving
+# Copy this file to cloudflared/config.yml and fill in your values.
+#
+# Option A (recommended): named tunnel with credentials file
+#   1. cloudflared tunnel login
+#   2. cloudflared tunnel create starving
+#   3. Copy the generated <TUNNEL-UUID>.json into ./cloudflared/
+#   4. Set tunnel + credentials-file below
+#   5. cloudflared tunnel route dns starving shopping.yourdomain.com
+
+tunnel: YOUR_TUNNEL_UUID
+credentials-file: /etc/cloudflared/YOUR_TUNNEL_UUID.json
+
+ingress:
+  - hostname: shopping.yourdomain.com
+    service: http://app:8000
+  - service: http_status:404
+
+# Optional:
+# no-autoupdate: true
+# loglevel: info

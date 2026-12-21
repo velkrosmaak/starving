@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="auth-card">
+  <p class="eyebrow">Self-hosted shopping list</p>
+  <h1>Create an account</h1>
+  <p class="muted">Make an email/password account for local use. For Cloudflare Access mode, users are managed by your Access policy.</p>
+
+  {% if error %}
+    <div class="notice notice-error">{{ error }}</div>
+  {% endif %}
+
+  {% if auth_mode != 'cloudflare' %}
+  <form method="post" action="/register" class="stack-form">
+    <label class="field">
+      <span>Email</span>
+      <input type="email" name="email" required autocomplete="email" placeholder="you@example.com">
+    </label>
+    <label class="field">
+      <span>Password</span>
+      <input type="password" name="password" required minlength="8" autocomplete="new-password" placeholder="At least 8 characters">
+    </label>
+    <label class="field">
+      <span>Confirm password</span>
+      <input type="password" name="password_confirm" required minlength="8" autocomplete="new-password" placeholder="Repeat password">
+    </label>
+    <button class="btn btn-primary" type="submit">Create account</button>
+  </form>
+  <p class="muted small mt-16">Already have an account? <a class="link" href="/login">Sign in</a>.</p>
+  {% endif %}
+</section>
+{% endblock %}
