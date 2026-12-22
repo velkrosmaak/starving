@@ -22,7 +22,7 @@ from .auth import (
 from .categories import categorize, category_rank, CATEGORY_ORDER, normalize_name
 from .config import settings
 from .db import get_session, init_db
-from .images import lookup_product_info
+from .images import lookup_product_image
 from .models import ListItem, User
 
 app = FastAPI(title=settings.app_name)
@@ -38,27 +38,6 @@ def on_startup() -> None:
 
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
-
-
-_PRODUCT_INFO_FIELDS = (
-    "image_url",
-    "image_source",
-    "product_url",
-    "product_name",
-    "product_brand",
-    "product_price",
-    "product_currency",
-    "product_tpnb",
-    "product_description",
-    "product_pack_size",
-)
-
-
-def _apply_product_info(item: ListItem, info: dict) -> None:
-    for field in _PRODUCT_INFO_FIELDS:
-        value = info.get(field)
-        if value is not None:
-            setattr(item, field, value)
 
 
 def _redirect(url: str = "/") -> RedirectResponse:
@@ -260,27 +239,23 @@ async def add_item(
         existing.quantity = max(1, (existing.quantity or 1) + max(1, quantity))
         existing.checked = False  # re-add/uncheck if it was checked off
         existing.updated_at = _utcnow()
-        needs_lookup = not existing.image_url or (
-            settings.enable_unwrangle_lookup
-            and bool(settings.unwrangle_api_key)
-            and not existing.product_url
-        )
-        if needs_lookup:
-            _apply_product_info(existing, await lookup_product_info(raw))
+        # If it somehow lost an image, try to fill it.
+        if not existing.image_url:
+            existing.image_url = await lookup_product_image(raw)
         session.add(existing)
         session.commit()
         return _redirect("/")
 
-    info = await lookup_product_info(raw)
+    image_url = await lookup_product_image(raw)
     item = ListItem(
         name=raw,
         name_norm=norm,
         category=categorize(raw),
+        image_url=image_url,
         checked=False,
         quantity=max(1, quantity),
         added_by_email=user.email,
     )
-    _apply_product_info(item, info)
     session.add(item)
     session.commit()
     return _redirect("/")
@@ -333,7 +308,7 @@ async def refresh_image(item_id: int, request: Request, session: Session = Depen
     item = session.get(ListItem, item_id)
     if not item:
         raise HTTPException(status_code=404, detail="Item not found")
-    _apply_product_info(item, await lookup_product_info(item.name))
+    item.image_url = await lookup_product_image(item.name)
     item.updated_at = _utcnow()
     session.add(item)
     session.commit()

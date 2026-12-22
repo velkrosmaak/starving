@@ -17,9 +17,5 @@ class Settings(BaseSettings):
     enable_openfoodfacts_fallback: bool = True
     image_lookup_timeout_seconds: float = 4.0
 
-    # Unwrangle Tesco Product Data API (requires API key)
-    unwrangle_api_key: str | None = None
-    enable_unwrangle_lookup: bool = True
-
 
 settings = Settings()
