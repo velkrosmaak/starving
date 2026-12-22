@@ -61,7 +61,7 @@ docker compose up -d --build
 
 The app is not published to the host by default; `cloudflared` reaches it over the Docker network. Access it via your Cloudflare hostname.
 
-To debug locally without the tunnel, uncomment the `ports:` mapping for `app` in `docker-compose.yml` and open `http://localhost:8000`.
+To debug locally without the tunnel, uncomment the `ports:` mapping for `app` in `docker-compose.yml` and open `http://localhost:18000`.
 
 ### 4) (Recommended) Protect with Cloudflare Access
 
@@ -78,10 +78,10 @@ source .venv/bin/activate
 pip install -e '.[dev]'
 cp .env.example .env
 # edit .env (set SECRET_KEY)
-uvicorn app.main:app --reload
+uvicorn app.main:app --reload --port 18000
 ```
 
-Open http://127.0.0.1:8000
+Open http://127.0.0.1:18000
 
 ## Dev commands
 

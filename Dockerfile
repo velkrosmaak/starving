@@ -20,10 +20,10 @@ RUN pip install --upgrade pip \
 # Persist the SQLite DB
 RUN mkdir -p /data
 
-EXPOSE 8000
+EXPOSE 18000
 
 # Default to cloudflare mode in container (override in .env if needed)
 ENV AUTH_MODE=cloudflare \
     DATABASE_URL=sqlite:////data/starving.db
 
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "18000"]

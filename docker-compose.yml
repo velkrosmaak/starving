@@ -12,10 +12,10 @@ services:
     volumes:
       - starving_data:/data
     expose:
-      - "8000"
+      - "18000"
     # Uncomment for local debugging without cloudflared:
     # ports:
-    #   - "8000:8000"
+    #   - "18000:18000"
 
   cloudflared:
     image: cloudflare/cloudflared:latest
