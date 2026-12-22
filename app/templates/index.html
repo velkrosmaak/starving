@@ -106,6 +106,21 @@
                   </div>
                   <div class="item-meta">
                     <span class="meta-cat">{{ item.category }}</span>
+                    {% if item.product_brand %}
+                      <span class="meta-dot" aria-hidden="true">·</span>
+                      <span class="meta-brand">{{ item.product_brand }}</span>
+                    {% endif %}
+                    {% if item.product_pack_size %}
+                      <span class="meta-dot" aria-hidden="true">·</span>
+                      <span>{{ item.product_pack_size }}</span>
+                    {% endif %}
+                    {% if item.product_price is not none %}
+                      <span class="meta-dot" aria-hidden="true">·</span>
+                      <span class="meta-price">{% if item.product_currency == 'GBP' %}£{% elif item.product_currency %}{{ item.product_currency }} {% endif %}{{ '%.2f'|format(item.product_price) }}</span>
+                    {% endif %}
+                    {% if item.product_url %}
+                      <a class="meta-link" href="{{ item.product_url }}" target="_blank" rel="noopener noreferrer">view</a>
+                    {% endif %}
                     {% if item.added_by_email %}
                       <span class="meta-dot" aria-hidden="true">·</span>
                       <span class="meta-by">added by {{ item.added_by_email }}</span>

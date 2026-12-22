@@ -7,12 +7,12 @@ A small self-hosted shared shopping list (Python/FastAPI) designed to run behind
 - One shared, current shopping list for multiple users
 - Email-based sign-in (local password auth for dev, or Cloudflare Access identity headers in production)
 - Checkbox items that auto-sort by category (dairy, bakery, produce, etc.) and keep checked items at the bottom
-- Best-effort product image lookup when adding items (Tesco first, Open Food Facts fallback)
+- Product image and info lookup when adding items, using Tesco search + the Unwrangle Tesco Product Data API, with Open Food Facts fallback
 - Quick-add chips based on the items you buy most often (tracked locally)
 
 ## Important notes (Tesco / Cloudflare)
 
-- **Tesco API:** Tesco does not offer a public grocery API for personal projects. This app uses a *best-effort* lookup against Tesco's public grocery search page to fetch a product image. It may break if Tesco changes their site. If no Tesco image is found, it falls back to Open Food Facts.
+- **Tesco product data / images:** Tesco does not offer a public grocery API for personal projects. Starving first finds a Tesco product URL from Tesco's public search page, then calls the [Unwrangle Tesco Product Data API](https://docs.unwrangle.com/tesco-product-data-api/) to retrieve the product image, brand, price, size and other details. Add your key as `UNWRANGLE_API_KEY` in `.env` (get one at https://console.unwrangle.com). Each successful Unwrangle lookup costs 10 credits. If no key is set or the call fails, the app falls back to images embedded in Tesco search results and then Open Food Facts. The search-page parsing is best-effort and may break if Tesco changes their markup.
 - **"Most popular items I buy from Tesco":** there is no supported way to pull your personal Tesco purchase history without private/unsupported APIs. Instead, Starving tracks what *you* add/check off most often and surfaces those as quick-add options. This gives the same "regulars" experience and works reliably.
 - **Cloudflare auth:** Cloudflare Access is a good fit when hosting behind `cloudflared`. Put the app behind Access and set `AUTH_MODE=cloudflare`; Starving will trust the authenticated email passed by Access (`Cf-Access-Authenticated-User-Email`). Cloudflare Access commonly uses email one-time PIN or an identity provider (Google/GitHub etc.) rather than app-managed email+password accounts. If you need classic email+password accounts managed by the app itself, use `AUTH_MODE=local`.
 

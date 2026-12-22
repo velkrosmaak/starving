@@ -17,6 +17,15 @@ class ListItem(SQLModel, table=True):
     name_norm: str = Field(index=True)
     category: str = Field(default="Other", index=True)
     image_url: str | None = None
+    image_source: str | None = None
+    product_url: str | None = None
+    product_name: str | None = None
+    product_brand: str | None = None
+    product_price: float | None = None
+    product_currency: str | None = None
+    product_tpnb: str | None = None
+    product_description: str | None = None
+    product_pack_size: str | None = None
     checked: bool = Field(default=False, index=True)
     quantity: int = Field(default=1)
     added_by_email: str | None = None

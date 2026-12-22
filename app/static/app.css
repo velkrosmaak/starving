@@ -452,11 +452,19 @@ input::placeholder { color: #9aa59a; }
   color: #859385;
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
   min-width: 0;
 }
 .meta-by { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .meta-dot { color: #b8c2b8; }
+.meta-brand { font-weight: 600; }
+.meta-price { font-weight: 700; color: #4f6b58; }
+.meta-link { color: var(--accent); font-weight: 600; text-decoration: none; }
+.meta-link:hover { text-decoration: underline; }
+@media (prefers-color-scheme: dark) {
+  .meta-price { color: #a9cbb4; }
+}
 
 /* Item actions */
 .item-actions {
