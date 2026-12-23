@@ -564,3 +564,94 @@ input::placeholder { color: #9aa59a; }
   .panel { padding: 16px; }
   .item-actions { gap: 0; }
 }
+
+/* Live update toast */
+.live-toast {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  width: min(360px, calc(100vw - 36px));
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 14px 14px 14px;
+  background: rgba(255, 253, 249, 0.96);
+  border: 1px solid var(--panel-border);
+  border-radius: 14px;
+  box-shadow: 0 10px 30px rgba(31, 42, 31, 0.12);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  opacity: 0;
+  transform: translateY(10px) scale(0.98);
+  pointer-events: none;
+  transition: opacity 180ms ease, transform 180ms ease;
+  z-index: 50;
+}
+@media (prefers-color-scheme: dark) {
+  .live-toast {
+    background: rgba(28, 35, 29, 0.96);
+    box-shadow: 0 14px 34px rgba(0,0,0,0.32);
+  }
+}
+.live-toast.is-visible {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  pointer-events: auto;
+}
+.live-toast-dot {
+  width: 10px;
+  height: 10px;
+  margin-top: 5px;
+  border-radius: 999px;
+  background: var(--accent);
+  box-shadow: 0 0 0 5px rgba(47, 122, 79, 0.12);
+  flex: 0 0 auto;
+}
+.live-toast-body { min-width: 0; flex: 1; }
+.live-toast-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ink);
+  margin-bottom: 2px;
+}
+.live-toast-text {
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.35;
+}
+.live-toast-close {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 20px;
+  line-height: 1;
+  padding: 0 2px;
+  cursor: pointer;
+}
+.live-toast-close:hover { color: var(--ink); }
+
+/* Newly updated item highlight */
+.item.just-updated {
+  background: rgba(47, 122, 79, 0.08);
+  box-shadow: inset 0 0 0 1px rgba(47, 122, 79, 0.18);
+}
+.item.just-updated .item-name::after {
+  content: "new";
+  display: inline-flex;
+  align-items: center;
+  margin-left: 8px;
+  padding: 2px 7px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #2f6e4d;
+  background: #e8f3ec;
+  border: 1px solid #cfe3d7;
+  border-radius: 999px;
+  vertical-align: middle;
+}
+@media (prefers-color-scheme: dark) {
+  .item.just-updated { background: rgba(125, 200, 154, 0.1); box-shadow: inset 0 0 0 1px rgba(125, 200, 154, 0.22); }
+  .item.just-updated .item-name::after { color: #bde3ca; background: #22362a; border-color: #355242; }
+}

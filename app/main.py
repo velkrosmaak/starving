@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import secrets
 from collections import Counter
 from datetime import datetime, timezone
 from urllib.parse import quote_plus
 
 from fastapi import Depends, FastAPI, Form, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from sqlmodel import Session, select
@@ -42,6 +43,50 @@ def _utcnow() -> datetime:
 
 def _redirect(url: str = "/") -> RedirectResponse:
     return RedirectResponse(url=url, status_code=303)
+
+
+def _extract_voice_token(request: Request, payload: dict | None = None) -> str | None:
+    auth = request.headers.get("authorization", "")
+    if auth.lower().startswith("bearer "):
+        return auth.split(" ", 1)[1].strip() or None
+    header_token = request.headers.get("x-voice-token")
+    if header_token:
+        return header_token.strip()
+    qp = request.query_params.get("token")
+    if qp:
+        return qp.strip()
+    if payload:
+        for key in ("token", "secret", "api_key", "voice_token"):
+            value = payload.get(key)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+    return None
+
+
+async def _get_add_actor(request: Request, session: Session, payload: dict | None = None) -> User | None:
+    # Normal browser/session auth.
+    user = await get_current_user(request, session)
+    if user:
+        return user
+
+    # Voice/webhook auth.
+    configured = (settings.voice_add_token or "").strip()
+    if not configured:
+        return None
+    provided = _extract_voice_token(request, payload)
+    if not provided or not secrets.compare_digest(provided, configured):
+        return None
+
+    # Attribute voice-added items to a stable identity.
+    actor_email = None
+    if payload:
+        for key in ("added_by", "email", "user_email", "actor"):
+            value = payload.get(key)
+            if isinstance(value, str) and "@" in value:
+                actor_email = normalize_email(value)
+                break
+    actor_email = actor_email or "voice-assistant@local"
+    return get_or_create_user(session, actor_email)
 
 
 def _group_items(items: list[ListItem]) -> list[dict]:
@@ -216,6 +261,83 @@ async def logout():
     return resp
 
 
+def _item_to_dict(item: ListItem) -> dict:
+    return {
+        "id": item.id,
+        "name": item.name,
+        "name_norm": item.name_norm,
+        "category": item.category,
+        "image_url": item.image_url,
+        "checked": item.checked,
+        "quantity": item.quantity,
+        "added_by_email": item.added_by_email,
+        "created_at": item.created_at.isoformat() if item.created_at else None,
+        "updated_at": item.updated_at.isoformat() if item.updated_at else None,
+    }
+
+
+def _list_state(session: Session) -> dict:
+    items = session.exec(select(ListItem)).all()
+    latest = max((i.updated_at for i in items if i.updated_at), default=None)
+    # simple version token for polling clients
+    version = latest.isoformat() if latest else "empty"
+    version = f"{version}:{len(items)}:{sum(1 for i in items if i.checked)}"
+    recent = sorted(items, key=lambda i: (i.updated_at or i.created_at), reverse=True)[:5]
+    return {
+        "version": version,
+        "count": len(items),
+        "unchecked_count": sum(1 for i in items if not i.checked),
+        "latest_updated_at": latest.isoformat() if latest else None,
+        "recent": [_item_to_dict(i) for i in recent],
+    }
+
+
+async def _add_or_reactivate_item(
+    session: Session,
+    *,
+    raw_name: str,
+    quantity: int,
+    actor_email: str | None,
+) -> tuple[ListItem | None, str]:
+    raw = " ".join((raw_name or "").strip().split())
+    if not raw:
+        return None, "empty"
+    norm = normalize_name(raw)
+    if not norm:
+        return None, "empty"
+
+    existing = session.exec(select(ListItem).where(ListItem.name_norm == norm)).first()
+    if existing:
+        was_checked = bool(existing.checked)
+        existing.quantity = max(1, (existing.quantity or 1) + max(1, int(quantity or 1)))
+        existing.checked = False  # re-add/uncheck if it was checked off
+        existing.updated_at = _utcnow()
+        if actor_email:
+            existing.added_by_email = actor_email
+        # If it somehow lost an image, try to fill it.
+        if not existing.image_url:
+            existing.image_url = await lookup_product_image(raw)
+        session.add(existing)
+        session.commit()
+        session.refresh(existing)
+        return existing, "reactivated" if was_checked else "incremented"
+
+    image_url = await lookup_product_image(raw)
+    item = ListItem(
+        name=raw,
+        name_norm=norm,
+        category=categorize(raw),
+        image_url=image_url,
+        checked=False,
+        quantity=max(1, int(quantity or 1)),
+        added_by_email=actor_email,
+    )
+    session.add(item)
+    session.commit()
+    session.refresh(item)
+    return item, "created"
+
+
 @app.post("/items/add")
 async def add_item(
     request: Request,
@@ -227,38 +349,81 @@ async def add_item(
     if not user:
         return _redirect("/login")
 
-    raw = " ".join(name.strip().split())
-    if not raw:
-        return _redirect("/")
-    norm = normalize_name(raw)
-    if not norm:
-        return _redirect("/")
-
-    existing = session.exec(select(ListItem).where(ListItem.name_norm == norm)).first()
-    if existing:
-        existing.quantity = max(1, (existing.quantity or 1) + max(1, quantity))
-        existing.checked = False  # re-add/uncheck if it was checked off
-        existing.updated_at = _utcnow()
-        # If it somehow lost an image, try to fill it.
-        if not existing.image_url:
-            existing.image_url = await lookup_product_image(raw)
-        session.add(existing)
-        session.commit()
-        return _redirect("/")
-
-    image_url = await lookup_product_image(raw)
-    item = ListItem(
-        name=raw,
-        name_norm=norm,
-        category=categorize(raw),
-        image_url=image_url,
-        checked=False,
-        quantity=max(1, quantity),
-        added_by_email=user.email,
+    await _add_or_reactivate_item(
+        session,
+        raw_name=name,
+        quantity=quantity,
+        actor_email=user.email,
     )
-    session.add(item)
-    session.commit()
     return _redirect("/")
+
+
+@app.get("/api/list/state")
+async def list_state(request: Request, session: Session = Depends(get_session)):
+    user = await get_current_user(request, session)
+    if not user:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    return _list_state(session)
+
+
+@app.api_route("/api/items/add", methods=["POST", "GET"])
+async def api_add_item(request: Request, session: Session = Depends(get_session)):
+    payload: dict = {}
+    content_type = (request.headers.get("content-type") or "").lower()
+    if "application/json" in content_type:
+        try:
+            body = await request.json()
+            if isinstance(body, dict):
+                payload = body
+        except Exception:
+            payload = {}
+    else:
+        # Accept form-encoded or query-style params for webhook tools like IFTTT.
+        try:
+            form = await request.form()
+            payload = {k: str(v) for k, v in form.items()}
+        except Exception:
+            payload = {}
+
+    # Also allow query params (convenient for simple webhook setup).
+    for key in ("name", "item", "text", "q", "quantity", "qty", "token", "secret", "added_by", "email"):
+        if key not in payload and request.query_params.get(key) is not None:
+            payload[key] = request.query_params.get(key)
+
+    actor = await _get_add_actor(request, session, payload)
+    if not actor:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+
+    raw_name = (
+        payload.get("name")
+        or payload.get("item")
+        or payload.get("text")
+        or payload.get("q")
+        or ""
+    )
+    quantity_raw = payload.get("quantity") or payload.get("qty") or 1
+    try:
+        quantity = int(quantity_raw)
+    except Exception:
+        quantity = 1
+
+    item, status = await _add_or_reactivate_item(
+        session,
+        raw_name=str(raw_name),
+        quantity=quantity,
+        actor_email=actor.email,
+    )
+    if not item:
+        raise HTTPException(status_code=400, detail="Missing item name")
+
+    return JSONResponse(
+        {
+            "ok": True,
+            "status": status,
+            "item": _item_to_dict(item),
+            "list": _list_state(session),
+        }
+    )
 
 
 @app.post("/items/{item_id}/toggle")

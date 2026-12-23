@@ -82,7 +82,7 @@
           </div>
           <ul class="items">
             {% for item in group['items'] %}
-              <li class="item {% if item.checked %}is-checked{% endif %}">
+              <li class="item {% if item.checked %}is-checked{% endif %}" data-item-id="{{ item.id }}" data-updated-at="{{ item.updated_at.isoformat() if item.updated_at else '' }}" data-added-by="{{ item.added_by_email or '' }}">
                 <form method="post" action="/items/{{ item.id }}/toggle" class="toggle-form">
                   <button class="checkbox" type="submit" aria-label="Toggle {{ item.name }}" aria-pressed="{{ 'true' if item.checked else 'false' }}">
                     <span class="checkbox-box">{% if item.checked %}✓{% endif %}</span>
@@ -108,7 +108,7 @@
                     <span class="meta-cat">{{ item.category }}</span>
                     {% if item.added_by_email %}
                       <span class="meta-dot" aria-hidden="true">·</span>
-                      <span class="meta-by">added by {{ item.added_by_email }}</span>
+                      <span class="meta-by">added by {{ 'voice assistant' if item.added_by_email == 'voice-assistant@local' else item.added_by_email }}</span>
                     {% endif %}
                   </div>
                 </div>

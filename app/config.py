@@ -17,5 +17,9 @@ class Settings(BaseSettings):
     enable_openfoodfacts_fallback: bool = True
     image_lookup_timeout_seconds: float = 4.0
 
+    # Shared secret for voice/webhook add-item API (e.g. Google Assistant via IFTTT).
+    # If set, requests with this token can add items without a browser session.
+    voice_add_token: str | None = None
+
 
 settings = Settings()

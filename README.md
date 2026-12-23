@@ -9,6 +9,52 @@ A small self-hosted shared shopping list (Python/FastAPI) designed to run behind
 - Checkbox items that auto-sort by category (dairy, bakery, produce, etc.) and keep checked items at the bottom
 - Best-effort product image lookup when adding items (Tesco first, Open Food Facts fallback)
 - Quick-add chips based on the items you buy most often (tracked locally)
+- Live in-page update indicator (polling) when someone else adds/updates items
+- Voice/webhook endpoint for adding items from Google Assistant / IFTTT
+
+## Voice add (Google Nest / phone / IFTTT)
+
+You can add items hands-free by calling the webhook endpoint:
+
+- `POST https://starving.lumolabs.uk/api/items/add`
+- Auth: set `VOICE_ADD_TOKEN` in `.env` and send it as one of:
+  - `X-Voice-Token: <token>` header (recommended)
+  - `Authorization: Bearer <token>`
+  - `?token=<token>` query param
+  - JSON/form field `token`
+- Body fields: `name` (or `item`/`text`), optional `quantity`
+
+Example:
+
+```bash
+curl -X POST 'https://starving.lumolabs.uk/api/items/add' \
+  -H 'Content-Type: application/json' \
+  -H 'X-Voice-Token: YOUR_TOKEN' \
+  -d '{"name":"cucumbers","quantity":1}'
+```
+
+### Google Assistant / Nest setup (practical)
+
+Google Assistant does not call arbitrary webhooks directly, so use IFTTT (or a similar automation service):
+
+1. In IFTTT, create an applet: **If Google Assistant -> Say a phrase with a text ingredient**.
+2. Phrase examples: `Add $ to the shopping list` / `Put $ on my shopping list`.
+3. Action: **Webhooks -> Make a web request**.
+4. URL: `https://starving.lumolabs.uk/api/items/add?token=YOUR_TOKEN` (or use headers/body).
+5. Method: `POST`, Content Type: `application/json`.
+6. Body: `{"name":"{{TextField}}","quantity":1}`.
+
+Then say: “Hey Google, add cucumbers to the shopping list”.
+
+### Important: Cloudflare Access
+
+If your whole hostname is protected by Cloudflare Access (recommended), external webhook callers like IFTTT will be blocked before they reach the app.
+
+You have two safe options:
+- **Recommended:** create a Cloudflare Access policy/bypass for `starving.lumolabs.uk/api/items/add*` that allows the webhook/service (or use an Access service token at the edge), and still keep `VOICE_ADD_TOKEN` enabled in the app.
+- **Alternative:** expose a separate unprotected hostname/path only for this endpoint (not the whole app), and keep the long random `VOICE_ADD_TOKEN`.
+
+Do not disable Access for the whole site just for voice adds.
 
 ## Important notes (Tesco / Cloudflare)
 
