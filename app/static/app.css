@@ -268,6 +268,39 @@ input::placeholder { color: #9aa59a; }
 
 .inline-form { display: inline-flex; margin: 0; }
 
+/* Home-network identity switcher */
+.identity-switcher { position: relative; }
+.identity-switcher summary { list-style: none; cursor: pointer; }
+.identity-switcher summary::-webkit-details-marker { display: none; }
+.identity-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 8px);
+  z-index: 20;
+  width: 280px;
+  padding: 16px;
+  background: var(--panel);
+  border: 1px solid var(--panel-border);
+  border-radius: 14px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.14);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.identity-form { display: flex; flex-direction: column; gap: 10px; margin: 0; }
+.identity-form .field { display: flex; flex-direction: column; gap: 6px; }
+.identity-form .field span { font-size: 12px; font-weight: 600; color: var(--muted); }
+.identity-form input[type="text"] {
+  width: 100%;
+  padding: 9px 11px;
+  border: 1px solid var(--panel-border);
+  border-radius: 9px;
+  background: var(--bg);
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+}
+
 /* Chips / regulars */
 .chips {
   display: flex;

@@ -13,6 +13,12 @@ class Settings(BaseSettings):
     cf_access_team_domain: str | None = None
     cf_access_aud: str | None = None
 
+    # If Cloudflare Access is bypassed at the edge (e.g. for the home IP), trust
+    # these client IPs / CIDRs (comma-separated) and sign them in automatically.
+    # Cloudflare sets CF-Connecting-IP to the real visitor IP.
+    trusted_home_ips: str = ""
+    home_user_email: str = "home@local"
+
     enable_tesco_image_lookup: bool = True
     enable_openfoodfacts_fallback: bool = True
     image_lookup_timeout_seconds: float = 4.0

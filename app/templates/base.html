@@ -17,10 +17,31 @@
       </a>
       <div class="topbar-right">
         {% if user %}
-          <span class="user-pill" title="Signed in">{{ user.email }}</span>
-          <form method="post" action="/logout" class="inline-form">
-            <button class="btn btn-ghost btn-small" type="submit">Sign out</button>
-          </form>
+          <span class="user-pill" title="Signed in as">{{ user.email }}</span>
+          {% if can_switch_identity %}
+            <details class="identity-switcher">
+              <summary class="btn btn-ghost btn-small">Who's shopping?</summary>
+              <div class="identity-menu">
+                <form method="post" action="/identity" class="identity-form">
+                  <label class="field">
+                    <span>Your name or email</span>
+                    <input type="text" name="identity" maxlength="120" required
+                           placeholder="e.g. Imi or you@example.com"
+                           value="{{ '' if user.email == home_user_email else user.email }}">
+                  </label>
+                  <button class="btn btn-primary btn-small" type="submit">Use this identity</button>
+                </form>
+                <form method="post" action="/identity" class="inline-form">
+                  <input type="hidden" name="identity" value="home">
+                  <button class="btn btn-ghost btn-small" type="submit">Reset to Home</button>
+                </form>
+              </div>
+            </details>
+          {% else %}
+            <form method="post" action="/logout" class="inline-form">
+              <button class="btn btn-ghost btn-small" type="submit">Sign out</button>
+            </form>
+          {% endif %}
         {% endif %}
       </div>
     </header>

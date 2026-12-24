@@ -16,6 +16,8 @@ from .auth import (
     get_current_user,
     get_or_create_user,
     hash_password,
+    identity_email,
+    is_home_bypass,
     normalize_email,
     set_session_cookie,
     verify_password,
@@ -45,6 +47,14 @@ def _redirect(url: str = "/") -> RedirectResponse:
     return RedirectResponse(url=url, status_code=303)
 
 
+async def _render(request: Request, template: str, context: dict | None = None, status_code: int = 200):
+    data = dict(context or {})
+    data.setdefault("auth_mode", settings.auth_mode.lower())
+    data.setdefault("can_switch_identity", await is_home_bypass(request))
+    data.setdefault("home_user_email", settings.home_user_email)
+    return templates.TemplateResponse(request, template, data, status_code=status_code)
+
+
 def _extract_voice_token(request: Request, payload: dict | None = None) -> str | None:
     auth = request.headers.get("authorization", "")
     if auth.lower().startswith("bearer "):
@@ -64,29 +74,23 @@ def _extract_voice_token(request: Request, payload: dict | None = None) -> str |
 
 
 async def _get_add_actor(request: Request, session: Session, payload: dict | None = None) -> User | None:
-    # Normal browser/session auth.
-    user = await get_current_user(request, session)
-    if user:
-        return user
-
-    # Voice/webhook auth.
+    # Voice/webhook auth takes precedence so voice adds keep their stable attribution
+    # even when the request also arrives from a trusted home IP.
     configured = (settings.voice_add_token or "").strip()
-    if not configured:
-        return None
-    provided = _extract_voice_token(request, payload)
-    if not provided or not secrets.compare_digest(provided, configured):
-        return None
+    if configured:
+        provided = _extract_voice_token(request, payload)
+        if provided and secrets.compare_digest(provided, configured):
+            actor_email = None
+            if payload:
+                for key in ("added_by", "email", "user_email", "actor"):
+                    value = payload.get(key)
+                    if isinstance(value, str) and "@" in value:
+                        actor_email = normalize_email(value)
+                        break
+            return get_or_create_user(session, actor_email or "voice-assistant@local")
 
-    # Attribute voice-added items to a stable identity.
-    actor_email = None
-    if payload:
-        for key in ("added_by", "email", "user_email", "actor"):
-            value = payload.get(key)
-            if isinstance(value, str) and "@" in value:
-                actor_email = normalize_email(value)
-                break
-    actor_email = actor_email or "voice-assistant@local"
-    return get_or_create_user(session, actor_email)
+    # Normal browser/session / Cloudflare Access / home-network auth.
+    return await get_current_user(request, session)
 
 
 def _group_items(items: list[ListItem]) -> list[dict]:
@@ -154,14 +158,13 @@ async def index(request: Request, session: Session = Depends(get_session)):
     items = session.exec(select(ListItem)).all()
     groups = _group_items(items)
     popular = _popular_items(session)
-    return templates.TemplateResponse(
+    return await _render(
         request,
         "index.html",
         {
             "user": user,
             "groups": groups,
             "popular": popular,
-            "auth_mode": settings.auth_mode.lower(),
             "category_order": CATEGORY_ORDER,
         },
     )
@@ -172,10 +175,10 @@ async def login_page(request: Request, session: Session = Depends(get_session)):
     user = await get_current_user(request, session)
     if user:
         return _redirect("/")
-    return templates.TemplateResponse(
+    return await _render(
         request,
         "login.html",
-        {"error": None, "next": request.query_params.get("next", "/"), "auth_mode": settings.auth_mode.lower()},
+        {"error": None, "next": request.query_params.get("next", "/")},
     )
 
 
@@ -192,10 +195,10 @@ async def login(
     email_n = normalize_email(email)
     user = session.exec(select(User).where(User.email == email_n)).first()
     if not user or not verify_password(password, user.password_hash):
-        return templates.TemplateResponse(
+        return await _render(
             request,
             "login.html",
-            {"error": "Invalid email or password.", "next": "/", "auth_mode": settings.auth_mode.lower()},
+            {"error": "Invalid email or password.", "next": "/"},
             status_code=400,
         )
     resp = _redirect("/")
@@ -206,16 +209,15 @@ async def login(
 @app.get("/register", response_class=HTMLResponse)
 async def register_page(request: Request):
     if settings.auth_mode.lower() == "cloudflare":
-        return templates.TemplateResponse(
+        return await _render(
             request,
             "register.html",
             {
-                "error": "This app is configured to use Cloudflare Access. Create users via your Access policy instead.",
-                "auth_mode": settings.auth_mode.lower(),
+                "error": "This app is configured to use Cloudflare Access. Create users via your Access policy instead."
             },
             status_code=400,
         )
-    return templates.TemplateResponse(request, "register.html", {"error": None, "auth_mode": settings.auth_mode.lower()})
+    return await _render(request, "register.html", {"error": None})
 
 
 @app.post("/register")
@@ -231,21 +233,21 @@ async def register(
 
     email_n = normalize_email(email)
     if "@" not in email_n or "." not in email_n.split("@")[-1]:
-        return templates.TemplateResponse(
-            request, "register.html", {"error": "Please enter a valid email address.", "auth_mode": settings.auth_mode.lower()}, status_code=400
+        return await _render(
+            request, "register.html", {"error": "Please enter a valid email address."}, status_code=400
         )
     if len(password) < 8:
-        return templates.TemplateResponse(
-            request, "register.html", {"error": "Password must be at least 8 characters.", "auth_mode": settings.auth_mode.lower()}, status_code=400
+        return await _render(
+            request, "register.html", {"error": "Password must be at least 8 characters."}, status_code=400
         )
     if password_confirm and password_confirm != password:
-        return templates.TemplateResponse(
-            request, "register.html", {"error": "Passwords do not match.", "auth_mode": settings.auth_mode.lower()}, status_code=400
+        return await _render(
+            request, "register.html", {"error": "Passwords do not match."}, status_code=400
         )
     existing = session.exec(select(User).where(User.email == email_n)).first()
     if existing:
-        return templates.TemplateResponse(
-            request, "register.html", {"error": "An account with that email already exists.", "auth_mode": settings.auth_mode.lower()}, status_code=400
+        return await _render(
+            request, "register.html", {"error": "An account with that email already exists."}, status_code=400
         )
 
     user = get_or_create_user(session, email_n, password_hash=hash_password(password))
@@ -258,6 +260,28 @@ async def register(
 async def logout():
     resp = _redirect("/login")
     clear_session_cookie(resp)
+    return resp
+
+
+@app.post("/identity")
+async def choose_identity(
+    request: Request,
+    identity: str = Form(...),
+    session: Session = Depends(get_session),
+):
+    """Pick a per-person identity on a trusted home network when Access is bypassed."""
+    if not await is_home_bypass(request):
+        raise HTTPException(status_code=403, detail="Identity selection is only available on a trusted home network")
+    resp = _redirect("/")
+    value = normalize_email(identity)
+    if value == "home":
+        clear_session_cookie(resp)
+        return resp
+    email = identity_email(value)
+    if not email:
+        raise HTTPException(status_code=400, detail="Invalid identity (use a name or email address)")
+    get_or_create_user(session, email)
+    set_session_cookie(resp, email)
     return resp
 
 

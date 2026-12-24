@@ -8,7 +8,7 @@
   {% if auth_mode == 'cloudflare' %}
     <div class="notice notice-warn">
       This app is configured for <strong>Cloudflare Access</strong>. You should be authenticated by Cloudflare before reaching this page.
-      If you see this, check your Access policy or the tunnel configuration.
+      If you are on your home network and Access is bypassed, check that your current public IP is listed in <code>TRUSTED_HOME_IPS</code>. Otherwise, check your Access policy or the tunnel configuration.
     </div>
   {% else %}
     {% if error %}

@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import secrets
@@ -186,6 +187,63 @@ def normalize_email(email: str) -> str:
     return email.strip().lower()
 
 
+def identity_email(raw: str) -> str | None:
+    """Normalize a chosen household identity (name or email) into a user email."""
+    value = normalize_email(raw or "")
+    if not value or len(value) > 120:
+        return None
+    if "@" not in value:
+        value = f"{value}@local"
+    if any(ch.isspace() or not (ch.isalnum() or ch in "._+-@") for ch in value):
+        return None
+    if value.startswith("@") or value.endswith("@") or ".." in value:
+        return None
+    return value
+
+
+def get_client_ip(request: Request) -> str | None:
+    # Cloudflare sets CF-Connecting-IP to the real visitor IP (clients cannot spoof it
+    # through the edge). For direct/local requests fall back to the peer address.
+    cf_ip = (request.headers.get("cf-connecting-ip") or "").strip()
+    if cf_ip:
+        return cf_ip.split(",", 1)[0].strip()
+    if request.client and request.client.host:
+        return request.client.host.strip()
+    return None
+
+
+def is_trusted_home_ip(request: Request) -> bool:
+    raw = (settings.trusted_home_ips or "").strip()
+    if not raw:
+        return False
+    ip_str = get_client_ip(request)
+    if not ip_str:
+        return False
+    try:
+        ip = ipaddress.ip_address(ip_str)
+    except ValueError:
+        return False
+    for entry in raw.split(","):
+        entry = entry.strip()
+        if not entry:
+            continue
+        try:
+            if ip in ipaddress.ip_network(entry, strict=False):
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+async def is_home_bypass(request: Request) -> bool:
+    """True for Cloudflare-Access-bypassed requests coming from a trusted home IP."""
+    if settings.auth_mode.lower().strip() != "cloudflare":
+        return False
+    if await get_cloudflare_email(request):
+        return False
+    return is_trusted_home_ip(request)
+
+
 def get_or_create_user(session: Session, email: str, password_hash: str | None = None) -> User:
     email = normalize_email(email)
     user = session.exec(select(User).where(User.email == email)).first()
@@ -208,9 +266,15 @@ async def get_current_user(request: Request, session: Session) -> User | None:
     mode = settings.auth_mode.lower().strip()
     if mode == "cloudflare":
         email = await get_cloudflare_email(request)
-        if not email:
-            return None
-        return get_or_create_user(session, email)
+        if email:
+            return get_or_create_user(session, email)
+        # Cloudflare Access was bypassed at the edge (e.g. home IP). For trusted
+        # networks only, sign in as the chosen household identity or the default
+        # "home" user so the shared list stays usable without a Zero Trust login.
+        if is_trusted_home_ip(request):
+            chosen = read_session_token(request.cookies.get(SESSION_COOKIE))
+            return get_or_create_user(session, chosen or settings.home_user_email)
+        return None
 
     # local mode
     email = read_session_token(request.cookies.get(SESSION_COOKIE))
