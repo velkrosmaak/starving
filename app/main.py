@@ -450,10 +450,18 @@ async def api_add_item(request: Request, session: Session = Depends(get_session)
     )
 
 
+def _wants_json(request: Request) -> bool:
+    accept = (request.headers.get("accept") or "").lower()
+    xrw = (request.headers.get("x-requested-with") or "").lower()
+    return "application/json" in accept or xrw == "fetch"
+
+
 @app.post("/items/{item_id}/toggle")
 async def toggle_item(item_id: int, request: Request, session: Session = Depends(get_session)):
     user = await get_current_user(request, session)
     if not user:
+        if _wants_json(request):
+            raise HTTPException(status_code=401, detail="Not authenticated")
         return _redirect("/login")
     item = session.get(ListItem, item_id)
     if not item:
@@ -462,6 +470,9 @@ async def toggle_item(item_id: int, request: Request, session: Session = Depends
     item.updated_at = _utcnow()
     session.add(item)
     session.commit()
+    session.refresh(item)
+    if _wants_json(request):
+        return JSONResponse({"ok": True, "item": _item_to_dict(item), "list": _list_state(session)})
     return _redirect("/")
 
 
@@ -469,11 +480,16 @@ async def toggle_item(item_id: int, request: Request, session: Session = Depends
 async def delete_item(item_id: int, request: Request, session: Session = Depends(get_session)):
     user = await get_current_user(request, session)
     if not user:
+        if _wants_json(request):
+            raise HTTPException(status_code=401, detail="Not authenticated")
         return _redirect("/login")
     item = session.get(ListItem, item_id)
+    deleted_id = item_id
     if item:
         session.delete(item)
         session.commit()
+    if _wants_json(request):
+        return JSONResponse({"ok": True, "deleted_id": deleted_id, "list": _list_state(session)})
     return _redirect("/")
 
 
@@ -481,11 +497,16 @@ async def delete_item(item_id: int, request: Request, session: Session = Depends
 async def clear_checked(request: Request, session: Session = Depends(get_session)):
     user = await get_current_user(request, session)
     if not user:
+        if _wants_json(request):
+            raise HTTPException(status_code=401, detail="Not authenticated")
         return _redirect("/login")
     items = session.exec(select(ListItem).where(ListItem.checked == True)).all()  # noqa: E712
+    deleted_ids = [i.id for i in items]
     for item in items:
         session.delete(item)
     session.commit()
+    if _wants_json(request):
+        return JSONResponse({"ok": True, "deleted_ids": deleted_ids, "list": _list_state(session)})
     return _redirect("/")
 
 
