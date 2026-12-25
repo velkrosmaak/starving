@@ -23,6 +23,35 @@ def _clean_url(url: str | None) -> str | None:
     return None
 
 
+async def lookup_openverse_image(query: str, client: httpx.AsyncClient) -> str | None:
+    """Free, no-key image lookup via Openverse (aggregates openly-licensed images).
+
+    Docs: https://api.openverse.org/v1/
+    """
+    resp = await client.get(
+        "https://api.openverse.org/v1/images/",
+        params={"q": query, "page_size": 1},
+        headers=_HEADERS,
+        follow_redirects=True,
+    )
+    if resp.status_code != 200:
+        return None
+    try:
+        data = resp.json()
+    except Exception:
+        return None
+    results = data.get("results") or []
+    if not results:
+        return None
+    r = results[0] or {}
+    # thumbnail is smaller/faster for list thumbnails; fall back to full url.
+    for key in ("thumbnail", "url"):
+        cleaned = _clean_url(r.get(key))
+        if cleaned:
+            return cleaned
+    return None
+
+
 async def lookup_pexels_image(query: str, client: httpx.AsyncClient) -> str | None:
     """Image lookup via Pexels API (free key, generous limits).
 
@@ -135,11 +164,10 @@ async def lookup_product_image(query: str) -> str | None:
         return None
     timeout = httpx.Timeout(settings.image_lookup_timeout_seconds)
     async with httpx.AsyncClient(timeout=timeout) as client:
-        # 1) Pexels: high-quality free photos, best visual match for grocery items.
-        #    Needs a free PEXELS_API_KEY (no card). Skip if not configured.
-        if settings.enable_pexels_image_lookup:
+        # 1) Openverse: free, no key, openly-licensed images (good general grocery match).
+        if settings.enable_openverse_image_lookup:
             try:
-                img = await lookup_pexels_image(query, client)
+                img = await lookup_openverse_image(query, client)
                 if img:
                     return img
             except Exception:
@@ -156,6 +184,14 @@ async def lookup_product_image(query: str) -> str | None:
         if settings.enable_wikimedia_fallback:
             try:
                 img = await lookup_wikimedia_image(query, client)
+                if img:
+                    return img
+            except Exception:
+                pass
+        # 4) Pexels (optional): high-quality photos, only if a key is configured.
+        if settings.enable_pexels_image_lookup:
+            try:
+                img = await lookup_pexels_image(query, client)
                 if img:
                     return img
             except Exception:

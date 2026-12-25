@@ -19,11 +19,12 @@ class Settings(BaseSettings):
     trusted_home_ips: str = ""
     home_user_email: str = "home@local"
 
-    # Image lookup: Pexels (best, needs free key) -> Open Food Facts (no key) -> Wikimedia (no key)
-    pexels_api_key: str | None = None
-    enable_pexels_image_lookup: bool = True
+    # Image lookup: Openverse (free, no key) -> Open Food Facts -> Wikimedia -> Pexels (optional key)
+    enable_openverse_image_lookup: bool = True
     enable_openfoodfacts_fallback: bool = True
     enable_wikimedia_fallback: bool = True
+    pexels_api_key: str | None = None
+    enable_pexels_image_lookup: bool = True
     image_lookup_timeout_seconds: float = 4.0
 
     # Shared secret for voice/webhook add-item API (e.g. Google Assistant via IFTTT).
