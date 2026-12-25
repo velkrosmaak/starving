@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import json
-import re
 from urllib.parse import quote_plus
 
 import httpx
@@ -9,11 +7,8 @@ import httpx
 from .config import settings
 
 _HEADERS = {
-    "User-Agent": (
-        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
-        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"
-    ),
-    "Accept": "text/html,application/json;q=0.9,*/*;q=0.8",
+    "User-Agent": "starving-shopping-list/1.0 (+https://github.com/velkrosmaak/starving)",
+    "Accept": "application/json,*/*;q=0.8",
 }
 
 
@@ -28,70 +23,34 @@ def _clean_url(url: str | None) -> str | None:
     return None
 
 
-async def lookup_tesco_image(query: str, client: httpx.AsyncClient) -> str | None:
-    """Best-effort image lookup from Tesco's public grocery search page.
+async def lookup_pexels_image(query: str, client: httpx.AsyncClient) -> str | None:
+    """Image lookup via Pexels API (free key, generous limits).
 
-    Tesco has no supported public API for this use case; this parser is intentionally
-    defensive and may return None if Tesco changes their markup.
+    Docs: https://www.pexels.com/api/documentation/#photos-search
     """
-    url = f"https://www.tesco.com/groceries/en-GB/search?query={quote_plus(query)}"
-    resp = await client.get(url, headers=_HEADERS, follow_redirects=True)
+    api_key = (settings.pexels_api_key or "").strip()
+    if not api_key:
+        return None
+    resp = await client.get(
+        "https://api.pexels.com/v1/search",
+        params={"query": query, "per_page": 1, "orientation": "square", "size": "small"},
+        headers={**_HEADERS, "Authorization": api_key},
+        follow_redirects=True,
+    )
     if resp.status_code != 200:
         return None
-    html = resp.text
-
-    # Common pattern: "defaultImageUrl":"https://..."
-    m = re.search(r'"defaultImageUrl"\s*:\s*"(https:[^"]+)"', html)
-    if m:
-        return _clean_url(m.group(1).replace("\\u002F", "/").replace("\\/", "/"))
-
-    # Next.js pages sometimes embed product data in __NEXT_DATA__
-    m = re.search(r'<script id="__NEXT_DATA__" type="application/json">(.*?)</script>', html, re.S)
-    if m:
-        try:
-            data = json.loads(m.group(1))
-        except Exception:
-            data = None
-        if data:
-            found = _find_image_in_json(data)
-            if found:
-                return found
-
-    # Fallback: first Tesco digital asset image that looks like a product image.
-    m = re.search(r'(https://digitalcontent\.tesco\.ie/[^"\'>\s]+)', html)
-    if m:
-        return _clean_url(m.group(1))
-
-    return None
-
-
-def _find_image_in_json(obj: object) -> str | None:
-    # Walk JSON looking for a plausible product image URL.
-    if isinstance(obj, dict):
-        # Prefer explicit keys.
-        for key in ("defaultImageUrl", "image", "imageUrl", "superDepartmentImageUrl"):
-            if key in obj:
-                val = obj[key]
-                if isinstance(val, str):
-                    cleaned = _clean_url(val)
-                    if cleaned and "tesco" in cleaned:
-                        return cleaned
-                elif isinstance(val, dict):
-                    found = _find_image_in_json(val)
-                    if found:
-                        return found
-        for v in obj.values():
-            found = _find_image_in_json(v)
-            if found:
-                return found
-    elif isinstance(obj, list):
-        for v in obj:
-            found = _find_image_in_json(v)
-            if found:
-                return found
-    elif isinstance(obj, str):
-        cleaned = _clean_url(obj)
-        if cleaned and "digitalcontent.tesco.ie" in cleaned:
+    try:
+        data = resp.json()
+    except Exception:
+        return None
+    photos = data.get("photos") or []
+    if not photos:
+        return None
+    src = (photos[0] or {}).get("src") or {}
+    # medium is a good size for thumbnails; fall back through other sizes.
+    for key in ("medium", "small", "square", "tiny", "large", "original"):
+        cleaned = _clean_url(src.get(key))
+        if cleaned:
             return cleaned
     return None
 
@@ -120,22 +79,83 @@ async def lookup_openfoodfacts_image(query: str, client: httpx.AsyncClient) -> s
     return None
 
 
+def _commons_filename_url(filename: str) -> str | None:
+    # Convert a MediaWiki file title to a Special:FilePath URL (stable thumbnail endpoint).
+    name = (filename or "").strip()
+    if not name:
+        return None
+    # API may return "File:Foo.jpg" or just "Foo.jpg"
+    if not name.lower().startswith("file:"):
+        name = "File:" + name
+    return f"https://commons.wikimedia.org/wiki/Special:FilePath/{quote_plus(name.replace(' ', '_'))}?width=256"
+
+
+async def lookup_wikimedia_image(query: str, client: httpx.AsyncClient) -> str | None:
+    """Free, no-key fallback via Wikimedia Commons (good for generic foods/produce)."""
+    resp = await client.get(
+        "https://commons.wikimedia.org/w/api.php",
+        params={
+            "action": "query",
+            "generator": "search",
+            "gsrsearch": f"{query} food",
+            "gsrlimit": 1,
+            "gsrnamespace": 6,  # File namespace
+            "prop": "imageinfo",
+            "iiprop": "url",
+            "iiurlwidth": 256,
+            "format": "json",
+        },
+        headers=_HEADERS,
+        follow_redirects=True,
+    )
+    if resp.status_code != 200:
+        return None
+    try:
+        data = resp.json()
+    except Exception:
+        return None
+    pages = ((data.get("query") or {}).get("pages") or {})
+    for page in pages.values():
+        imageinfo = (page.get("imageinfo") or [])
+        if imageinfo:
+            cleaned = _clean_url(imageinfo[0].get("thumburl") or imageinfo[0].get("url"))
+            if cleaned:
+                return cleaned
+        title = page.get("title")
+        if isinstance(title, str):
+            cleaned = _commons_filename_url(title)
+            if cleaned:
+                return cleaned
+    return None
+
+
 async def lookup_product_image(query: str) -> str | None:
     query = (query or "").strip()
     if not query:
         return None
     timeout = httpx.Timeout(settings.image_lookup_timeout_seconds)
     async with httpx.AsyncClient(timeout=timeout) as client:
-        if settings.enable_tesco_image_lookup:
+        # 1) Pexels: high-quality free photos, best visual match for grocery items.
+        #    Needs a free PEXELS_API_KEY (no card). Skip if not configured.
+        if settings.enable_pexels_image_lookup:
             try:
-                img = await lookup_tesco_image(query, client)
+                img = await lookup_pexels_image(query, client)
                 if img:
                     return img
             except Exception:
                 pass
+        # 2) Open Food Facts: packaged grocery products, no key.
         if settings.enable_openfoodfacts_fallback:
             try:
                 img = await lookup_openfoodfacts_image(query, client)
+                if img:
+                    return img
+            except Exception:
+                pass
+        # 3) Wikimedia Commons: generic food/produce photos, no key.
+        if settings.enable_wikimedia_fallback:
+            try:
+                img = await lookup_wikimedia_image(query, client)
                 if img:
                     return img
             except Exception:
