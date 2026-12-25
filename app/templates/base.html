@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{ app_name }}</title>
-  <link rel="stylesheet" href="/static/app.css">
+  <link rel="stylesheet" href="/static/app.css?v={{ static_v }}">
   <meta name="color-scheme" content="light dark">
 </head>
 <body>
@@ -58,7 +58,7 @@
     </footer>
   </div>
   {% if user %}
-  <script src="/static/live.js" defer></script>
+  <script src="/static/live.js?v={{ static_v }}" defer></script>
   {% endif %}
 </body>
 </html>
