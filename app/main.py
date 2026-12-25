@@ -32,7 +32,7 @@ app = FastAPI(title=settings.app_name)
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 templates = Jinja2Templates(directory="app/templates")
 templates.env.globals["app_name"] = settings.app_name
-templates.env.globals["static_v"] = "20261225c"
+templates.env.globals["static_v"] = "20261225d"
 
 
 @app.on_event("startup")

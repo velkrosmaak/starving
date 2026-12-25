@@ -387,8 +387,10 @@ input::placeholder { color: #9aa59a; }
   gap: 14px;
   padding: 12px 8px;
   border-radius: 12px;
-  transition: background var(--transition);
+  transition: background var(--transition), transform 240ms ease, opacity 240ms ease, max-height 280ms ease, padding 280ms ease, margin 280ms ease, border-color 240ms ease;
   min-width: 0;
+  overflow: hidden;
+  will-change: transform, opacity, max-height;
 }
 .item:hover { background: #faf9f5; }
 @media (prefers-color-scheme: dark) { .item:hover { background: #202722; } }
@@ -458,10 +460,6 @@ input::placeholder { color: #9aa59a; }
 }
 
 /* Slide-away animation (toggle/delete/remote remove) */
-.item {
-  overflow: hidden;
-  will-change: transform, opacity, max-height;
-}
 .item.is-leaving {
   opacity: 0;
   transform: translateX(56px);
