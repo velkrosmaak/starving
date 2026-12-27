@@ -19,10 +19,11 @@ class Settings(BaseSettings):
     trusted_home_ips: str = ""
     home_user_email: str = "home@local"
 
-    # Image lookup: Openverse (free, no key) -> Open Food Facts -> Wikimedia -> Pexels (optional key)
-    enable_openverse_image_lookup: bool = True
+    # Image lookup: TheMealDB (free, no key, food-accurate) -> Open Food Facts -> Wikimedia -> Openverse
+    enable_themealdb_image_lookup: bool = True
     enable_openfoodfacts_fallback: bool = True
     enable_wikimedia_fallback: bool = True
+    enable_openverse_image_lookup: bool = False
     pexels_api_key: str | None = None
     enable_pexels_image_lookup: bool = True
     image_lookup_timeout_seconds: float = 4.0

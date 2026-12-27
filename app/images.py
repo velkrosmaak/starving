@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from urllib.parse import quote_plus
+from urllib.parse import quote, quote_plus
 
 import httpx
 
@@ -23,6 +23,53 @@ def _clean_url(url: str | None) -> str | None:
     return None
 
 
+def _themealdb_candidates(query: str) -> list[str]:
+    q = " ".join((query or "").strip().lower().split())
+    if not q:
+        return []
+    candidates = [q]
+    # TheMealDB ingredient images are usually singular names.
+    if q.endswith("ies") and len(q) > 4:
+        candidates.append(q[:-3] + "y")
+    if q.endswith("oes") and len(q) > 4:
+        candidates.append(q[:-2])
+    if q.endswith("es") and len(q) > 4:
+        candidates.append(q[:-2])
+    if q.endswith("s") and not q.endswith("ss") and len(q) > 3:
+        candidates.append(q[:-1])
+    # Also try without common qualifiers.
+    for prefix in ("fresh ", "organic ", "free range ", "chopped "):
+        if q.startswith(prefix):
+            candidates.extend(_themealdb_candidates(q[len(prefix):]))
+    # Deduplicate while preserving order.
+    seen: set[str] = set()
+    out: list[str] = []
+    for c in candidates:
+        c = c.strip()
+        if c and c not in seen:
+            seen.add(c)
+            out.append(c)
+    return out
+
+
+async def lookup_themealdb_image(query: str, client: httpx.AsyncClient) -> str | None:
+    """Free, no-key, food-accurate ingredient image from TheMealDB.
+
+    Example: https://www.themealdb.com/images/ingredients/cucumber.png
+    """
+    for name in _themealdb_candidates(query):
+        # TheMealDB accepts space or underscore in ingredient names.
+        url = f"https://www.themealdb.com/images/ingredients/{quote(name)}.png"
+        try:
+            resp = await client.get(url, headers=_HEADERS, follow_redirects=True)
+        except Exception:
+            continue
+        content_type = (resp.headers.get("content-type") or "").lower()
+        if resp.status_code == 200 and content_type.startswith("image/"):
+            return str(resp.url)
+    return None
+
+
 async def lookup_openverse_image(query: str, client: httpx.AsyncClient) -> str | None:
     """Free, no-key image lookup via Openverse (aggregates openly-licensed images).
 
@@ -30,7 +77,7 @@ async def lookup_openverse_image(query: str, client: httpx.AsyncClient) -> str |
     """
     resp = await client.get(
         "https://api.openverse.org/v1/images/",
-        params={"q": query, "page_size": 1},
+        params={"q": f"{query} food", "page_size": 1},
         headers=_HEADERS,
         follow_redirects=True,
     )
@@ -164,10 +211,10 @@ async def lookup_product_image(query: str) -> str | None:
         return None
     timeout = httpx.Timeout(settings.image_lookup_timeout_seconds)
     async with httpx.AsyncClient(timeout=timeout) as client:
-        # 1) Openverse: free, no key, openly-licensed images (good general grocery match).
-        if settings.enable_openverse_image_lookup:
+        # 1) TheMealDB ingredient images: free, no key, food-accurate for common ingredients.
+        if settings.enable_themealdb_image_lookup:
             try:
-                img = await lookup_openverse_image(query, client)
+                img = await lookup_themealdb_image(query, client)
                 if img:
                     return img
             except Exception:
@@ -188,7 +235,15 @@ async def lookup_product_image(query: str) -> str | None:
                     return img
             except Exception:
                 pass
-        # 4) Pexels (optional): high-quality photos, only if a key is configured.
+        # 4) Openverse (opt-in): broad but can be noisy/incorrect for grocery names.
+        if settings.enable_openverse_image_lookup:
+            try:
+                img = await lookup_openverse_image(query, client)
+                if img:
+                    return img
+            except Exception:
+                pass
+        # 5) Pexels (optional): only if a key is configured.
         if settings.enable_pexels_image_lookup:
             try:
                 img = await lookup_pexels_image(query, client)
