@@ -123,7 +123,7 @@
       if (groups) groups.remove();
       empty = document.createElement('div');
       empty.className = 'empty';
-      empty.innerHTML = '<div class="empty-icon" aria-hidden="true">🧺</div><h3>Your list is empty</h3><p class="muted">Add something above, or tap a regular when you have some history.</p>';
+      empty.innerHTML = '<div class="empty-icon" aria-hidden="true">🧺</div><h3>Your list is empty</h3><p class="muted">Add something above — suggestions from your regulars appear as you type.</p>';
       listPanel.appendChild(empty);
     }
   }
@@ -365,7 +365,53 @@
     }
   }
 
+  function wireAddForm() {
+    const addForm = document.querySelector('form.add-form[action="/items/add"]');
+    if (!addForm || addForm.dataset.wired) return;
+    addForm.dataset.wired = '1';
+    addForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (addForm.dataset.busy) return;
+      const nameInput = addForm.querySelector('input[name="name"]');
+      if (!nameInput || !nameInput.value.trim()) return;
+      addForm.dataset.busy = '1';
+      try {
+        const res = await fetch(addForm.getAttribute('action') || '/items/add', {
+          method: 'POST',
+          body: new FormData(addForm),
+          headers: { 'Accept': 'application/json', 'X-Requested-With': 'fetch' },
+          credentials: 'same-origin',
+        });
+        if (!res.ok) {
+          if (res.status === 401) { window.location.href = '/login'; return; }
+          addForm.submit();
+          return;
+        }
+        const data = await res.json();
+        if (data && data.item) {
+          nameInput.value = '';
+          if (data.list) {
+            localStorage.setItem(seenKey, data.list.version || '');
+            saveJson(stateKey, data.list);
+          }
+          upsertItem(data.item, true);
+          window.dispatchEvent(new CustomEvent('starving:item-added', { detail: data.item }));
+        } else {
+          window.location.reload();
+          return;
+        }
+      } catch (_) {
+        addForm.submit();
+        return;
+      } finally {
+        delete addForm.dataset.busy;
+      }
+      nameInput.focus();
+    });
+  }
+
   function wireExisting() {
+    wireAddForm();
     document.querySelectorAll('.item').forEach(wireItem);
     // clear-checked: ajax + animate
     const clearForm = document.querySelector('form[action="/items/clear-checked"]');

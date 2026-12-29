@@ -9,47 +9,23 @@
 </section>
 
 <section class="panel add-panel">
-  <form method="post" action="/items/add" class="add-form">
-    <label class="field field-grow">
-      <span>Add an item</span>
-      <input type="text" name="name" required maxlength="120" placeholder="e.g. Potatoes, milk, croissants…" autofocus>
-    </label>
+  <form method="post" action="/items/add" class="add-form" autocomplete="off">
+    <div class="field field-grow autocomplete-wrap">
+      <label for="add-item-input"><span>Add an item</span></label>
+      <input id="add-item-input" type="text" name="name" required maxlength="120" placeholder="e.g. Potatoes, milk, croissants…" autocomplete="off" autofocus
+             role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="add-item-suggestions">
+      <ul id="add-item-suggestions" class="autocomplete-list" role="listbox" hidden></ul>
+    </div>
     <label class="field field-qty">
       <span>Qty</span>
       <input type="number" name="quantity" min="1" max="99" value="1">
     </label>
     <button class="btn btn-primary" type="submit">Add</button>
   </form>
-  <p class="hint">Tip: we’ll try to grab a product photo (Tesco first) and auto-sort it into the right aisle.</p>
+  <p class="hint">Tip: start typing to see suggestions from your regulars. We’ll grab a food photo and auto-sort it into the right aisle.</p>
 </section>
-
-{% if popular %}
-<section class="panel">
-  <div class="panel-head">
-    <div>
-      <h2 class="panel-title">Your regulars</h2>
-      <p class="muted small">Quick-add based on what you buy most often on this list.</p>
-    </div>
-  </div>
-  <div class="chips">
-    {% for p in popular %}
-      <form method="post" action="/items/add" class="chip-form">
-        <input type="hidden" name="name" value="{{ p.name }}">
-        <input type="hidden" name="quantity" value="1">
-        <button type="submit" class="chip" title="Add {{ p.name }}">
-          {% if p.image_url %}
-            <img class="chip-img" src="{{ p.image_url }}" alt="" loading="lazy">
-          {% else %}
-            <span class="chip-dot" aria-hidden="true"></span>
-          {% endif %}
-          <span class="chip-name">{{ p.name }}</span>
-          <span class="chip-count">×{{ p.count }}</span>
-        </button>
-      </form>
-    {% endfor %}
-  </div>
-</section>
-{% endif %}
+<script id="regulars-data" type="application/json">{{ popular | tojson }}</script>
+<script src="/static/autocomplete.js?v={{ static_v }}" defer></script>
 
 <section class="panel list-panel">
   <div class="panel-head list-panel-head">
@@ -70,7 +46,7 @@
     <div class="empty">
       <div class="empty-icon" aria-hidden="true">🧺</div>
       <h3>Your list is empty</h3>
-      <p class="muted">Add something above, or tap a regular when you have some history.</p>
+      <p class="muted">Add something above — suggestions from your regulars appear as you type.</p>
     </div>
   {% else %}
     <div class="groups">

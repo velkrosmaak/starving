@@ -301,47 +301,76 @@ input::placeholder { color: #9aa59a; }
   font-size: 14px;
 }
 
-/* Chips / regulars */
-.chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
+/* Add-item autocomplete */
+.autocomplete-wrap { position: relative; }
+.autocomplete-list {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  z-index: 40;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  background: var(--panel);
+  border: 1px solid var(--panel-border);
+  border-radius: 12px;
+  box-shadow: 0 12px 32px rgba(20, 35, 25, 0.16);
+  max-height: 320px;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
 }
-.chip-form { margin: 0; }
-.chip {
-  display: inline-flex;
+.autocomplete-list[hidden] { display: none; }
+.ac-option {
+  display: flex;
   align-items: center;
   gap: 10px;
-  padding: 8px 14px 8px 8px;
-  background: #fafaf6;
-  border: 1px solid #e3e4da;
-  border-radius: 999px;
+  padding: 9px 10px;
+  border-radius: 8px;
   cursor: pointer;
-  font-family: inherit;
-  font-size: 14px;
-  color: var(--ink);
-  transition: all var(--transition);
+  min-height: 48px;
+  user-select: none;
 }
-@media (prefers-color-scheme: dark) { .chip { background: #202722; border-color: #364038; } }
-.chip:hover {
-  border-color: #b9d2c2;
-  background: #f3f8f4;
-  transform: translateY(-1px);
+.ac-option.is-active,
+.ac-option:hover {
+  background: #eef5ef;
 }
-.chip-img, .chip-dot {
-  width: 28px;
-  height: 28px;
-  border-radius: 999px;
-  flex: 0 0 28px;
+@media (prefers-color-scheme: dark) {
+  .ac-option.is-active,
+  .ac-option:hover { background: #28332b; }
+}
+.autocomplete-list .ac-thumb {
+  width: 32px;
+  height: 32px;
+  flex: 0 0 32px;
+  border-radius: 8px;
   object-fit: cover;
   background: #efece4;
 }
-.chip-dot { background: linear-gradient(135deg, #dceadf, #efe5cf); }
-.chip-name { font-weight: 600; }
-.chip-count {
+.autocomplete-list .ac-thumb-fallback {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  font-weight: 700;
+  color: #4c6453;
+  background: linear-gradient(135deg, #dceadf, #efe5cf);
+}
+.autocomplete-list .ac-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.autocomplete-list .ac-cat {
   font-size: 12px;
-  color: #7c8a7d;
-  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  color: var(--muted);
+  flex: 0 0 auto;
 }
 
 /* List groups */

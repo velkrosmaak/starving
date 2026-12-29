@@ -32,7 +32,7 @@ app = FastAPI(title=settings.app_name)
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 templates = Jinja2Templates(directory="app/templates")
 templates.env.globals["app_name"] = settings.app_name
-templates.env.globals["static_v"] = "20261225d"
+templates.env.globals["static_v"] = "20261227a"
 
 
 @app.on_event("startup")
@@ -158,7 +158,7 @@ async def index(request: Request, session: Session = Depends(get_session)):
 
     items = session.exec(select(ListItem)).all()
     groups = _group_items(items)
-    popular = _popular_items(session)
+    popular = _popular_items(session, limit=200)
     return await _render(
         request,
         "index.html",
@@ -374,12 +374,23 @@ async def add_item(
     if not user:
         return _redirect("/login")
 
-    await _add_or_reactivate_item(
+    item, status = await _add_or_reactivate_item(
         session,
         raw_name=name,
         quantity=quantity,
         actor_email=user.email,
     )
+    if _wants_json(request):
+        if not item:
+            return JSONResponse({"ok": False, "status": status, "detail": "Missing item name"}, status_code=400)
+        return JSONResponse(
+            {
+                "ok": True,
+                "status": status,
+                "item": _item_to_dict(item),
+                "list": _list_state(session),
+            }
+        )
     return _redirect("/")
 
 
