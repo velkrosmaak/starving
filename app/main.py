@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from urllib.parse import quote_plus
 
 from fastapi import Depends, FastAPI, Form, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from sqlmodel import Session, select
@@ -32,7 +32,7 @@ app = FastAPI(title=settings.app_name)
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 templates = Jinja2Templates(directory="app/templates")
 templates.env.globals["app_name"] = settings.app_name
-templates.env.globals["static_v"] = "20261227a"
+templates.env.globals["static_v"] = "20261230a"
 
 
 @app.on_event("startup")
@@ -366,18 +366,34 @@ async def _add_or_reactivate_item(
 @app.post("/items/add")
 async def add_item(
     request: Request,
-    name: str = Form(...),
+    name: str = Form(""),
     quantity: int = Form(1),
     session: Session = Depends(get_session),
 ):
     user = await get_current_user(request, session)
     if not user:
+        if _wants_json(request):
+            raise HTTPException(status_code=401, detail="Not authenticated")
         return _redirect("/login")
+
+    raw_name = name
+    qty = quantity
+    # Support JSON bodies (used by offline sync / fetch clients).
+    content_type = (request.headers.get("content-type") or "").lower()
+    if (not raw_name) and "application/json" in content_type:
+        try:
+            body = await request.json()
+            if isinstance(body, dict):
+                raw_name = str(body.get("name") or body.get("item") or body.get("text") or "")
+                if body.get("quantity") is not None:
+                    qty = int(body.get("quantity") or 1)
+        except Exception:
+            pass
 
     item, status = await _add_or_reactivate_item(
         session,
-        raw_name=name,
-        quantity=quantity,
+        raw_name=raw_name,
+        quantity=qty,
         actor_email=user.email,
     )
     if _wants_json(request):
@@ -537,6 +553,16 @@ async def refresh_image(item_id: int, request: Request, session: Session = Depen
     session.add(item)
     session.commit()
     return _redirect("/")
+
+
+@app.get("/sw.js")
+async def service_worker():
+    # Served from root scope so it can control the whole app for offline use.
+    return FileResponse(
+        "app/static/sw.js",
+        media_type="application/javascript",
+        headers={"Service-Worker-Allowed": "/", "Cache-Control": "no-cache"},
+    )
 
 
 @app.get("/healthz")

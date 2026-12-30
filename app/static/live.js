@@ -4,12 +4,86 @@
   const seenAtKey = 'starving:list:seen-at';
   const highlightSinceKey = 'starving:list:highlight-since';
   const stateKey = 'starving:list:state';
+  const offline = window.StarvingOffline;
 
   function loadJson(key) {
     try { const v = JSON.parse(localStorage.getItem(key) || 'null'); return v; } catch (_) { return null; }
   }
   function saveJson(key, value) {
     try { localStorage.setItem(key, JSON.stringify(value)); } catch (_) {}
+  }
+
+  function isOnline() { return navigator.onLine !== false; }
+
+  function makeSyncBanner() {
+    let el = document.querySelector('.sync-banner');
+    if (el) return el;
+    el = document.createElement('div');
+    el.className = 'sync-banner';
+    el.setAttribute('role', 'status');
+    el.setAttribute('aria-live', 'polite');
+    el.innerHTML = '<span class="sync-dot" aria-hidden="true"></span><span class="sync-text"></span><button type="button" class="sync-retry btn btn-ghost btn-small">Sync now</button>';
+    el.querySelector('.sync-retry').addEventListener('click', async () => {
+      await flushPending();
+    });
+    const main = document.querySelector('.main');
+    if (main) main.insertBefore(el, main.firstChild);
+    else document.body.appendChild(el);
+    return el;
+  }
+
+  function updateSyncBanner(state) {
+    const el = makeSyncBanner();
+    const pending = offline ? offline.pendingCount() : 0;
+    const online = isOnline();
+    let text = '';
+    let show = false;
+    if (!online) {
+      text = pending ? `Offline — ${pending} change${pending === 1 ? '' : 's'} will sync when you're back online.` : "Offline — you can still tick items off; changes will sync when you're back online.";
+      show = true;
+      el.classList.add('is-offline');
+      el.classList.remove('is-syncing');
+    } else if (state === 'syncing') {
+      text = `Back online — syncing ${pending || ''} change${pending === 1 ? '' : 's'}…`.replace('  ', ' ');
+      show = true;
+      el.classList.remove('is-offline');
+      el.classList.add('is-syncing');
+    } else if (pending > 0) {
+      text = `${pending} change${pending === 1 ? '' : 's'} waiting to sync.`;
+      show = true;
+      el.classList.remove('is-offline', 'is-syncing');
+    } else {
+      el.classList.remove('is-offline', 'is-syncing');
+      show = false;
+    }
+    el.querySelector('.sync-text').textContent = text;
+    el.querySelector('.sync-retry').style.display = (online && pending > 0 && state !== 'syncing') ? '' : 'none';
+    el.classList.toggle('is-visible', show);
+  }
+
+  async function flushPending() {
+    if (!offline) return;
+    if (!isOnline()) { updateSyncBanner(); return; }
+    if (offline.pendingCount() === 0) { updateSyncBanner(); return; }
+    updateSyncBanner('syncing');
+    const r = await offline.flushQueue();
+    updateSyncBanner();
+    if (r && r.flushed > 0) {
+      // Clear local pending markers; then reload to get authoritative full list.
+      document.querySelectorAll('.is-pending-sync').forEach((el) => {
+        el.classList.remove('is-pending-sync');
+        el.dataset.pending = '0';
+      });
+      if (offline.pendingCount() === 0) {
+        const active = document.activeElement;
+        const typing = active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable);
+        if (!typing) {
+          window.location.reload();
+          return;
+        }
+      }
+      await poll(true);
+    }
   }
 
   function makeToast() {
@@ -298,9 +372,97 @@
     }, 800);
   }
 
+  function itemFromEl(el) {
+    const name = el.querySelector('.item-name')?.textContent?.trim() || '';
+    const qtyText = el.querySelector('.qty-badge')?.textContent || '';
+    const quantity = qtyText ? parseInt(qtyText.replace(/[^0-9]/g, ''), 10) || 1 : 1;
+    const img = el.querySelector('.item-thumb img');
+    return {
+      id: el.dataset.itemId,
+      name,
+      name_norm: name.toLowerCase(),
+      category: el.querySelector('.meta-cat')?.textContent?.trim() || 'Other',
+      image_url: img ? img.getAttribute('src') : null,
+      checked: el.classList.contains('is-checked'),
+      quantity,
+      added_by_email: el.dataset.addedBy || null,
+      updated_at: new Date().toISOString(),
+    };
+  }
+
+  function markPending(el, pending) {
+    if (!el) return;
+    el.dataset.pending = pending ? '1' : '0';
+    el.classList.toggle('is-pending-sync', !!pending);
+  }
+
   async function postItemAction(form, animateEl) {
-    const url = form.getAttribute('action');
-    if (!url) return false;
+    const url = form.getAttribute('action') || '';
+    const isToggle = /\/toggle\b/.test(url);
+    const isDelete = /\/delete\b/.test(url);
+    const itemId = animateEl ? animateEl.dataset.itemId : null;
+
+    // Offline / temp-item handling.
+    if (offline && itemId && offline.isTempId(itemId)) {
+      if (isToggle) {
+        const nowChecked = !animateEl.classList.contains('is-checked');
+        animateEl.classList.toggle('is-checked', nowChecked);
+        const box = animateEl.querySelector('.checkbox-box');
+        if (box) box.textContent = nowChecked ? '✓' : '';
+        const btn = animateEl.querySelector('.checkbox');
+        if (btn) btn.setAttribute('aria-pressed', nowChecked ? 'true' : 'false');
+        // Move to correct group visually.
+        const item = itemFromEl(animateEl);
+        item.checked = nowChecked;
+        const group = animateEl.closest('.group');
+        const replacement = renderItem(item);
+        replacement.dataset.itemId = itemId;
+        markPending(replacement, true);
+        animateEl.replaceWith(replacement);
+        cleanupGroup(group);
+        const dest = replacement.closest('.group');
+        if (dest) { const c = dest.querySelector('.group-count'); if (c) c.textContent = String(dest.querySelectorAll('.item').length); }
+        offline.setTempAddChecked(itemId, nowChecked);
+        updateSyncBanner();
+        return true;
+      }
+      if (isDelete) {
+        const tempAdd = offline.getTempAdd(itemId);
+        if (tempAdd) { tempAdd._deletedLocally = true; offline.saveQueue(offline.loadQueue().map(a => a.qid === tempAdd.qid ? tempAdd : a)); }
+        offline.removeActionsForTempId(itemId);
+        await animateRemove(animateEl);
+        updateSyncBanner();
+        return true;
+      }
+    }
+
+    if (offline && !isOnline()) {
+      if (isToggle && animateEl) {
+        const item = itemFromEl(animateEl);
+        item.checked = !item.checked;
+        const group = animateEl.closest('.group');
+        const replacement = renderItem(item);
+        replacement.dataset.itemId = itemId;
+        markPending(replacement, true);
+        animateEl.replaceWith(replacement);
+        cleanupGroup(group);
+        const dest = replacement.closest('.group');
+        if (dest) { const c = dest.querySelector('.group-count'); if (c) c.textContent = String(dest.querySelectorAll('.item').length); }
+        offline.enqueue({ type: 'toggle', itemId: itemId, desiredChecked: item.checked });
+        updateSyncBanner();
+        return true;
+      }
+      if (isDelete && animateEl) {
+        offline.enqueue({ type: 'delete', itemId: itemId });
+        await animateRemove(animateEl);
+        updateSyncBanner();
+        return true;
+      }
+      // Other actions (e.g. image refresh) need network.
+      showToast("You're offline — this action needs a connection.");
+      return true;
+    }
+
     try {
       const res = await fetch(url, {
         method: 'POST',
@@ -321,10 +483,7 @@
       if (data && data.item && !animateEl) {
         upsertItem(data.item, false);
       }
-      // If this was a check toggle we animated away (checked items move group); for checked -> unchecked moves
-      // we may need to show it in checked group: server tells us final state.
       if (data && data.item && animateEl) {
-        // item was removed visually; if it became checked, re-insert into checked group
         upsertItem(data.item, false);
       }
       if (data && Array.isArray(data.deleted_ids)) {
@@ -333,6 +492,30 @@
       updateTotal();
       return true;
     } catch (_) {
+      // Network failure mid-request: queue it if possible.
+      if (offline && (isToggle || isDelete) && itemId) {
+        if (isToggle && animateEl) {
+          const item = itemFromEl(animateEl);
+          item.checked = !item.checked;
+          const group = animateEl.closest('.group');
+          const replacement = renderItem(item);
+          replacement.dataset.itemId = itemId;
+          markPending(replacement, true);
+          animateEl.replaceWith(replacement);
+          cleanupGroup(group);
+          const dest = replacement.closest('.group');
+          if (dest) { const c = dest.querySelector('.group-count'); if (c) c.textContent = String(dest.querySelectorAll('.item').length); }
+          offline.enqueue({ type: 'toggle', itemId: itemId, desiredChecked: item.checked });
+          updateSyncBanner();
+          return true;
+        }
+        if (isDelete && animateEl) {
+          offline.enqueue({ type: 'delete', itemId: itemId });
+          await animateRemove(animateEl);
+          updateSyncBanner();
+          return true;
+        }
+      }
       form.submit();
       return true;
     }
@@ -373,9 +556,41 @@
       e.preventDefault();
       if (addForm.dataset.busy) return;
       const nameInput = addForm.querySelector('input[name="name"]');
+      const qtyInput = addForm.querySelector('input[name="quantity"]');
       if (!nameInput || !nameInput.value.trim()) return;
+      const rawName = nameInput.value.trim();
+      const quantity = Math.max(1, parseInt((qtyInput && qtyInput.value) || '1', 10) || 1);
       addForm.dataset.busy = '1';
+
+      const doLocalAdd = () => {
+        const temp = offline ? offline.tempId() : ('tmp_' + Date.now());
+        const item = {
+          id: temp,
+          name: rawName,
+          name_norm: rawName.toLowerCase(),
+          category: 'Other',
+          image_url: null,
+          checked: false,
+          quantity,
+          added_by_email: null,
+          updated_at: new Date().toISOString(),
+          _pending: true,
+        };
+        upsertItem(item, true);
+        const el = getItemById(temp);
+        if (el) markPending(el, true);
+        if (offline) offline.enqueue({ type: 'add', tempId: temp, name: rawName, quantity });
+        nameInput.value = '';
+        if (qtyInput) qtyInput.value = '1';
+        updateSyncBanner();
+        window.dispatchEvent(new CustomEvent('starving:item-added', { detail: item }));
+      };
+
       try {
+        if (offline && !isOnline()) {
+          doLocalAdd();
+          return;
+        }
         const res = await fetch(addForm.getAttribute('action') || '/items/add', {
           method: 'POST',
           body: new FormData(addForm),
@@ -390,6 +605,7 @@
         const data = await res.json();
         if (data && data.item) {
           nameInput.value = '';
+          if (qtyInput) qtyInput.value = '1';
           if (data.list) {
             localStorage.setItem(seenKey, data.list.version || '');
             saveJson(stateKey, data.list);
@@ -401,6 +617,11 @@
           return;
         }
       } catch (_) {
+        // Network dropped mid-submit: keep the add locally.
+        if (offline) {
+          doLocalAdd();
+          return;
+        }
         addForm.submit();
         return;
       } finally {
@@ -413,7 +634,7 @@
   function wireExisting() {
     wireAddForm();
     document.querySelectorAll('.item').forEach(wireItem);
-    // clear-checked: ajax + animate
+    // clear-checked: ajax + animate + offline queue
     const clearForm = document.querySelector('form[action="/items/clear-checked"]');
     if (clearForm && !clearForm.dataset.wired) {
       clearForm.dataset.wired = '1';
@@ -424,6 +645,27 @@
         clearForm.dataset.busy = '1';
         const checked = Array.from(document.querySelectorAll('.item.is-checked'));
         try {
+          if (offline && !isOnline()) {
+            // Remove temp-id items locally; queue real deletions/clear as needed.
+            const realIds = [];
+            for (const el of checked) {
+              const id = el.dataset.itemId;
+              if (offline.isTempId(id)) {
+                const tempAdd = offline.getTempAdd(id);
+                if (tempAdd) { tempAdd._deletedLocally = true; offline.saveQueue(offline.loadQueue().map(a => a.qid === tempAdd.qid ? tempAdd : a)); }
+                offline.removeActionsForTempId(id);
+              } else {
+                realIds.push(id);
+              }
+            }
+            if (realIds.length) offline.enqueue({ type: 'clear_checked' });
+            await Promise.all(checked.map((el) => animateRemove(el)));
+            updateTotal();
+            maybeShowEmpty();
+            updateSyncBanner();
+            return;
+          }
+
           const res = await fetch('/items/clear-checked', {
             method: 'POST',
             headers: { 'Accept': 'application/json', 'X-Requested-With': 'fetch' },
@@ -439,7 +681,24 @@
           updateTotal();
           maybeShowEmpty();
         } catch (_) {
-          clearForm.submit();
+          if (offline) {
+            const realIds = [];
+            for (const el of checked) {
+              const id = el.dataset.itemId;
+              if (offline.isTempId(id)) {
+                offline.removeActionsForTempId(id);
+              } else {
+                realIds.push(id);
+              }
+            }
+            if (realIds.length) offline.enqueue({ type: 'clear_checked' });
+            await Promise.all(checked.map((el) => animateRemove(el)));
+            updateTotal();
+            maybeShowEmpty();
+            updateSyncBanner();
+          } else {
+            clearForm.submit();
+          }
         } finally {
           delete clearForm.dataset.busy;
         }
@@ -447,8 +706,10 @@
     }
   }
 
-  async function poll() {
+  async function poll(force) {
     try {
+      // When there are local pending changes, don't reconcile from server (it would fight local state).
+      const hasPending = offline && offline.pendingCount() > 0;
       const res = await fetch('/api/list/state', {
         headers: { 'Accept': 'application/json' },
         credentials: 'same-origin',
@@ -471,13 +732,16 @@
         if (shouldNotify(state, prev)) {
           showToast(describeChange(state, prevState));
         }
-        // Apply remote changes without reloading the page.
-        applyRemoteState(state, prevState);
+        if (!hasPending || force) {
+          applyRemoteState(state, prevState);
+        }
       } else {
         saveJson(stateKey, state);
+        if (force && !hasPending) applyRemoteState(state, prevState);
       }
     } catch (_) {
       // ignore transient network errors
+      updateSyncBanner();
     }
   }
 
@@ -509,14 +773,29 @@
     // Only run on pages that show the list.
     if (!document.querySelector('.list-panel')) return;
     makeToast();
+    makeSyncBanner();
     wireExisting();
     applyHighlights();
+    updateSyncBanner();
+
+    // Register service worker for offline support.
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {});
+    }
+
+    // Flush any queued offline actions on load/return.
+    flushPending();
     // Prime stored state so first remote change can be diffed.
     poll();
     setInterval(poll, pollMs);
     document.addEventListener('visibilitychange', () => {
-      if (!document.hidden) poll();
+      if (!document.hidden) { updateSyncBanner(); flushPending(); poll(); }
     });
+    window.addEventListener('online', () => { updateSyncBanner('syncing'); flushPending(); });
+    window.addEventListener('offline', () => { updateSyncBanner(); });
+    window.addEventListener('starving:queue-changed', () => { updateSyncBanner(); });
+    window.addEventListener('starving:sync-start', () => { updateSyncBanner('syncing'); });
+    window.addEventListener('starving:sync-end', () => { updateSyncBanner(); });
   }
 
   if (document.readyState === 'loading') {

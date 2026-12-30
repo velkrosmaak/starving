@@ -1,0 +1,18 @@
+{
+  "name": "Starving - Shared Shopping List",
+  "short_name": "Starving",
+  "description": "A shared shopping list that works offline in the supermarket.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f4f6ef",
+  "theme_color": "#2f7a4f",
+  "icons": [
+    {
+      "src": "/static/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
