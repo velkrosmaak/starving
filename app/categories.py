@@ -5,10 +5,12 @@ import re
 # Ordered by display priority.
 CATEGORY_ORDER = [
     "Produce",
+    "Herbs & Spices",
     "Bakery",
     "Dairy & Eggs",
     "Meat & Fish",
     "Pantry",
+    "Condiments & Sauces",
     "Frozen",
     "Drinks",
     "Household",
@@ -20,27 +22,59 @@ _CATEGORY_RANK = {name: i for i, name in enumerate(CATEGORY_ORDER)}
 # Simple keyword rules. First match wins, so keep specific terms earlier.
 _RULES: list[tuple[str, set[str]]] = [
     (
+        "Herbs & Spices",
+        {
+            "basil", "parsley", "coriander", "cilantro", "dill", "mint", "chives", "chive",
+            "thyme", "rosemary", "oregano", "sage", "tarragon", "bay leaf", "bay leaves", "lemongrass",
+            "paprika", "cumin", "turmeric", "cinnamon", "nutmeg", "clove", "cloves",
+            "cardamom", "saffron", "cayenne", "peppercorn", "peppercorns",
+            "black pepper", "white pepper", "ground pepper",
+            "chilli powder", "chili powder", "chilli flakes", "chili flakes",
+            "allspice", "fenugreek", "sumac", "zaatar", "za'atar", "curry powder", "masala",
+            "seasoning", "mixed herbs", "italian herbs", "five spice", "garam masala",
+            "fennel seeds", "coriander seeds", "cumin seeds", "mustard seeds",
+        },
+    ),
+    (
+        "Condiments & Sauces",
+        {
+            "mustard", "ketchup", "mayo", "mayonnaise", "hot sauce", "sriracha", "tabasco",
+            "soy sauce", "fish sauce", "oyster sauce", "hoisin", "worcestershire",
+            "bbq sauce", "barbecue sauce", "chutney", "relish", "pickle", "pickles",
+            "pesto", "hummus", "tahini", "salsa", "guacamole", "dip", "dips",
+            "salad dressing", "ranch", "vinaigrette", "aioli", "gochujang", "miso",
+            "harissa", "sweet chilli", "sweet chili", "tomato sauce", "passata",
+            "sauce", "dressing", "marinade", "condiment",
+        },
+    ),
+    (
         "Produce",
         {
             "potato", "potatoes", "onion", "onions", "garlic", "tomato", "tomatoes",
             "carrot", "carrots", "broccoli", "pepper", "peppers", "lettuce", "cucumber",
-            "apple", "apples", "banana", "bananas", "berries", "strawberry", "strawberries",
-            "grapes", "lemon", "lemons", "lime", "limes", "avocado", "salad", "spinach",
-            "mushroom", "mushrooms", "ginger", "herbs", "parsley", "coriander",
+            "cucumbers", "apple", "apples", "banana", "bananas", "berries", "strawberry", "strawberries",
+            "grapes", "lemon", "lemons", "lime", "limes", "avocado", "avocados", "salad", "spinach",
+            "mushroom", "mushrooms", "ginger", "spring onion", "spring onions", "scallion", "scallions",
+            "celery", "courgette", "courgettes", "zucchini", "aubergine", "aubergines", "eggplant",
+            "cabbage", "cauliflower", "kale", "leek", "leeks", "asparagus", "beetroot", "radish",
+            "orange", "oranges", "pear", "pears", "peach", "peaches", "plum", "plums",
+            "blueberries", "raspberries", "blackberries", "watermelon", "melon", "pineapple",
+            "mango", "cherry", "cherries", "sweet potato", "sweet potatoes", "green beans",
         },
     ),
     (
         "Bakery",
         {
             "bread", "roll", "rolls", "bun", "buns", "bagel", "bagels", "croissant",
-            "croissants", "baguette", "wrap", "wraps", "pita", "tortilla", "cake",
+            "croissants", "baguette", "wrap", "wraps", "pita", "tortilla", "tortillas", "cake",
+            "muffin", "muffins", "sourdough", "crumpet", "crumpets", "naan", "flatbread",
         },
     ),
     (
         "Dairy & Eggs",
         {
             "milk", "cheese", "butter", "yoghurt", "yogurt", "cream", "egg", "eggs",
-            "creme", "fraiche", "mozzarella", "cheddar", "parmesan",
+            "creme", "fraiche", "mozzarella", "cheddar", "parmesan", "feta", "halloumi",
         },
     ),
     (
@@ -48,6 +82,7 @@ _RULES: list[tuple[str, set[str]]] = [
         {
             "chicken", "beef", "pork", "lamb", "bacon", "sausage", "sausages", "ham",
             "mince", "steak", "turkey", "fish", "salmon", "tuna", "prawns", "cod",
+            "chorizo", "prosciutto", "salami", "anchovy", "anchovies", "sardines",
         },
     ),
     (
@@ -60,7 +95,7 @@ _RULES: list[tuple[str, set[str]]] = [
         "Drinks",
         {
             "water", "juice", "coffee", "tea", "cola", "soda", "beer", "wine",
-            "drink", "sparkling",
+            "drink", "sparkling", "lemonade", "kombucha",
         },
     ),
     (
@@ -68,15 +103,17 @@ _RULES: list[tuple[str, set[str]]] = [
         {
             "toilet", "paper", "tissue", "tissues", "soap", "detergent", "washing",
             "cleaner", "bleach", "sponge", "sponges", "foil", "bin bags", "dishwasher",
+            "cling film", "laundry", "toothpaste", "shampoo",
         },
     ),
     (
         "Pantry",
         {
-            "rice", "pasta", "flour", "sugar", "salt", "peppercorns", "oil", "vinegar",
-            "cereal", "oats", "beans", "lentils", "tinned", "tin", "sauce", "ketchup",
-            "mayo", "mayonnaise", "spice", "spices", "stock", "honey", "jam", "peanut",
-            "chocolate", "biscuits", "cookies", "crisps",
+            "rice", "pasta", "flour", "sugar", "salt", "oil", "vinegar",
+            "cereal", "oats", "beans", "lentils", "tinned", "tin", "sauce", "stock",
+            "honey", "jam", "peanut", "chocolate", "biscuits", "cookies", "crisps",
+            "noodles", "coconut milk", "tomatoes chopped", "chickpeas", "baking powder",
+            "yeast", "syrup", "maple",
         },
     ),
 ]

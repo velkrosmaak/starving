@@ -531,6 +531,8 @@ async def refresh_image(item_id: int, request: Request, session: Session = Depen
     if not item:
         raise HTTPException(status_code=404, detail="Item not found")
     item.image_url = await lookup_product_image(item.name)
+    # Also re-run category rules (helps when categorization rules improve).
+    item.category = categorize(item.name)
     item.updated_at = _utcnow()
     session.add(item)
     session.commit()
