@@ -27,7 +27,7 @@ from .config import settings
 from .db import get_session, init_db
 from .images import lookup_product_image
 from .models import ListItem, PushSubscription, User
-from .push import get_vapid_public_key, get_vapid_subject, send_push
+from .push import get_vapid_public_key, send_push
 
 app = FastAPI(title=settings.app_name)
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
