@@ -5,7 +5,7 @@ from collections import Counter
 from datetime import datetime, timezone
 from urllib.parse import quote_plus
 
-from fastapi import Depends, FastAPI, Form, HTTPException, Request
+from fastapi import BackgroundTasks, Depends, FastAPI, Form, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -26,13 +26,14 @@ from .categories import categorize, category_rank, CATEGORY_ORDER, normalize_nam
 from .config import settings
 from .db import get_session, init_db
 from .images import lookup_product_image
-from .models import ListItem, User
+from .models import ListItem, PushSubscription, User
+from .push import get_vapid_public_key, get_vapid_subject, send_push
 
 app = FastAPI(title=settings.app_name)
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 templates = Jinja2Templates(directory="app/templates")
 templates.env.globals["app_name"] = settings.app_name
-templates.env.globals["static_v"] = "20261230a"
+templates.env.globals["static_v"] = "20270101a"
 
 
 @app.on_event("startup")
@@ -292,6 +293,7 @@ def _item_to_dict(item: ListItem) -> dict:
         "name": item.name,
         "name_norm": item.name_norm,
         "category": item.category,
+        "category_override": bool(getattr(item, "category_override", False)),
         "image_url": item.image_url,
         "checked": item.checked,
         "quantity": item.quantity,
@@ -339,6 +341,9 @@ async def _add_or_reactivate_item(
         existing.updated_at = _utcnow()
         if actor_email:
             existing.added_by_email = actor_email
+        # If rules improved and the user never manually chose a category, refresh it.
+        if not getattr(existing, "category_override", False):
+            existing.category = categorize(raw)
         # If it somehow lost an image, try to fill it.
         if not existing.image_url:
             existing.image_url = await lookup_product_image(raw)
@@ -356,6 +361,7 @@ async def _add_or_reactivate_item(
         checked=False,
         quantity=max(1, int(quantity or 1)),
         added_by_email=actor_email,
+        category_override=False,
     )
     session.add(item)
     session.commit()
@@ -366,6 +372,7 @@ async def _add_or_reactivate_item(
 @app.post("/items/add")
 async def add_item(
     request: Request,
+    background_tasks: BackgroundTasks,
     name: str = Form(""),
     quantity: int = Form(1),
     session: Session = Depends(get_session),
@@ -396,6 +403,8 @@ async def add_item(
         quantity=qty,
         actor_email=user.email,
     )
+    if item and status in ("created", "reactivated"):
+        background_tasks.add_task(_notify_other_subscribers_bg, actor_email=user.email, payload=_push_payload("added", item.name, user.email))
     if _wants_json(request):
         if not item:
             return JSONResponse({"ok": False, "status": status, "detail": "Missing item name"}, status_code=400)
@@ -419,7 +428,7 @@ async def list_state(request: Request, session: Session = Depends(get_session)):
 
 
 @app.api_route("/api/items/add", methods=["POST", "GET"])
-async def api_add_item(request: Request, session: Session = Depends(get_session)):
+async def api_add_item(request: Request, background_tasks: BackgroundTasks, session: Session = Depends(get_session)):
     payload: dict = {}
     content_type = (request.headers.get("content-type") or "").lower()
     if "application/json" in content_type:
@@ -468,6 +477,9 @@ async def api_add_item(request: Request, session: Session = Depends(get_session)
     if not item:
         raise HTTPException(status_code=400, detail="Missing item name")
 
+    if status in ("created", "reactivated"):
+        background_tasks.add_task(_notify_other_subscribers_bg, actor_email=actor.email, payload=_push_payload("added", item.name, actor.email))
+
     return JSONResponse(
         {
             "ok": True,
@@ -485,7 +497,7 @@ def _wants_json(request: Request) -> bool:
 
 
 @app.post("/items/{item_id}/toggle")
-async def toggle_item(item_id: int, request: Request, session: Session = Depends(get_session)):
+async def toggle_item(item_id: int, request: Request, background_tasks: BackgroundTasks, session: Session = Depends(get_session)):
     user = await get_current_user(request, session)
     if not user:
         if _wants_json(request):
@@ -499,13 +511,15 @@ async def toggle_item(item_id: int, request: Request, session: Session = Depends
     session.add(item)
     session.commit()
     session.refresh(item)
+    if item.checked:
+        background_tasks.add_task(_notify_other_subscribers_bg, actor_email=user.email, payload=_push_payload("checked", item.name, user.email))
     if _wants_json(request):
         return JSONResponse({"ok": True, "item": _item_to_dict(item), "list": _list_state(session)})
     return _redirect("/")
 
 
 @app.post("/items/{item_id}/delete")
-async def delete_item(item_id: int, request: Request, session: Session = Depends(get_session)):
+async def delete_item(item_id: int, request: Request, background_tasks: BackgroundTasks, session: Session = Depends(get_session)):
     user = await get_current_user(request, session)
     if not user:
         if _wants_json(request):
@@ -513,9 +527,12 @@ async def delete_item(item_id: int, request: Request, session: Session = Depends
         return _redirect("/login")
     item = session.get(ListItem, item_id)
     deleted_id = item_id
+    deleted_name = item.name if item else None
     if item:
         session.delete(item)
         session.commit()
+        if deleted_name:
+            background_tasks.add_task(_notify_other_subscribers_bg, actor_email=user.email, payload=_push_payload("deleted", deleted_name, user.email))
     if _wants_json(request):
         return JSONResponse({"ok": True, "deleted_id": deleted_id, "list": _list_state(session)})
     return _redirect("/")
@@ -538,6 +555,46 @@ async def clear_checked(request: Request, session: Session = Depends(get_session
     return _redirect("/")
 
 
+@app.post("/items/{item_id}/category")
+async def set_item_category(
+    item_id: int,
+    request: Request,
+    category: str = Form(""),
+    session: Session = Depends(get_session),
+):
+    user = await get_current_user(request, session)
+    if not user:
+        if _wants_json(request):
+            raise HTTPException(status_code=401, detail="Not authenticated")
+        return _redirect("/login")
+    item = session.get(ListItem, item_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="Item not found")
+
+    raw_category = (category or "").strip()
+    if raw_category.lower() == "auto":
+        item.category = categorize(item.name)
+        item.category_override = False
+    else:
+        chosen = None
+        for c in CATEGORY_ORDER:
+            if c.lower() == raw_category.lower():
+                chosen = c
+                break
+        if not chosen:
+            raise HTTPException(status_code=400, detail="Invalid category")
+        item.category = chosen
+        item.category_override = True
+
+    item.updated_at = _utcnow()
+    session.add(item)
+    session.commit()
+    session.refresh(item)
+    if _wants_json(request):
+        return JSONResponse({"ok": True, "item": _item_to_dict(item), "list": _list_state(session)})
+    return _redirect("/")
+
+
 @app.post("/items/{item_id}/image-refresh")
 async def refresh_image(item_id: int, request: Request, session: Session = Depends(get_session)):
     user = await get_current_user(request, session)
@@ -547,8 +604,10 @@ async def refresh_image(item_id: int, request: Request, session: Session = Depen
     if not item:
         raise HTTPException(status_code=404, detail="Item not found")
     item.image_url = await lookup_product_image(item.name)
-    # Also re-run category rules (helps when categorization rules improve).
-    item.category = categorize(item.name)
+    # Also re-run category rules (helps when categorization rules improve), but
+    # never override a user's manual category choice.
+    if not getattr(item, "category_override", False):
+        item.category = categorize(item.name)
     item.updated_at = _utcnow()
     session.add(item)
     session.commit()
@@ -563,6 +622,111 @@ async def service_worker():
         media_type="application/javascript",
         headers={"Service-Worker-Allowed": "/", "Cache-Control": "no-cache"},
     )
+
+
+def _push_payload(kind: str, item_name: str, actor_email: str | None) -> dict:
+    actor = (actor_email or "Someone").strip() or "Someone"
+    if actor == "voice-assistant@local":
+        actor = "Voice assistant"
+    if kind == "added":
+        title = "Item added"
+        body = f"{actor} added {item_name}"
+    elif kind == "checked":
+        title = "Item checked off"
+        body = f"{actor} checked off {item_name}"
+    elif kind == "deleted":
+        title = "Item removed"
+        body = f"{actor} removed {item_name}"
+    else:
+        title = "Shopping list updated"
+        body = f"{actor} updated {item_name}"
+    return {
+        "title": title,
+        "body": body,
+        "url": "/",
+        "tag": f"starving-{kind}",
+    }
+
+
+def _notify_other_subscribers_bg(*, actor_email: str | None, payload: dict) -> None:
+    from .db import engine
+    try:
+        with Session(engine) as session:
+            subs = session.exec(select(PushSubscription)).all()
+            stale: list[PushSubscription] = []
+            for sub in subs:
+                if actor_email and sub.user_email and sub.user_email.lower() == actor_email.lower():
+                    continue
+                sub_info = {
+                    "endpoint": sub.endpoint,
+                    "keys": {"p256dh": sub.p256dh, "auth": sub.auth},
+                }
+                ok, status = send_push(sub_info, payload)
+                if not ok and status in (404, 410):
+                    stale.append(sub)
+            for sub in stale:
+                session.delete(sub)
+            if stale:
+                session.commit()
+    except Exception:
+        return
+
+
+@app.get("/api/push/public-key")
+async def push_public_key(request: Request, session: Session = Depends(get_session)):
+    user = await get_current_user(request, session)
+    if not user:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    return {"publicKey": get_vapid_public_key()}
+
+
+@app.post("/api/push/subscribe")
+async def push_subscribe(request: Request, session: Session = Depends(get_session)):
+    user = await get_current_user(request, session)
+    if not user:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON body")
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="Invalid subscription")
+    endpoint = str(body.get("endpoint") or "").strip()
+    keys = body.get("keys") or {}
+    p256dh = str((keys or {}).get("p256dh") or "").strip()
+    auth = str((keys or {}).get("auth") or "").strip()
+    if not endpoint or not p256dh or not auth:
+        raise HTTPException(status_code=400, detail="Invalid subscription payload")
+
+    existing = session.exec(select(PushSubscription).where(PushSubscription.endpoint == endpoint)).first()
+    if existing:
+        existing.p256dh = p256dh
+        existing.auth = auth
+        existing.user_email = user.email
+        existing.updated_at = _utcnow()
+        session.add(existing)
+    else:
+        session.add(PushSubscription(endpoint=endpoint, p256dh=p256dh, auth=auth, user_email=user.email))
+    session.commit()
+    return {"ok": True}
+
+
+@app.post("/api/push/unsubscribe")
+async def push_unsubscribe(request: Request, session: Session = Depends(get_session)):
+    user = await get_current_user(request, session)
+    if not user:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    endpoint = str((body or {}).get("endpoint") or "").strip() if isinstance(body, dict) else ""
+    if endpoint:
+        sub = session.exec(select(PushSubscription).where(PushSubscription.endpoint == endpoint)).first()
+        if sub and (not sub.user_email or sub.user_email.lower() == user.email.lower()):
+            session.delete(sub)
+            session.commit()
+    return {"ok": True}
 
 
 @app.get("/healthz")

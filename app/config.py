@@ -32,5 +32,10 @@ class Settings(BaseSettings):
     # If set, requests with this token can add items without a browser session.
     voice_add_token: str | None = None
 
+    # Web Push (PWA notifications). VAPID keys are base64url-encoded.
+    vapid_public_key: str | None = None
+    vapid_private_key: str | None = None
+    vapid_subject: str | None = None  # e.g. mailto:you@example.com
+
 
 settings = Settings()

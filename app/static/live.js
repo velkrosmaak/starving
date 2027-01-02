@@ -232,12 +232,15 @@
     return group;
   }
 
+  const CATEGORY_OPTIONS = ["Produce","Herbs & Spices","Bakery","Dairy & Eggs","Meat & Fish","Pantry","Condiments & Sauces","Frozen","Drinks","Household","Other"];
+
   function renderItem(item) {
     const li = document.createElement('li');
     li.className = 'item' + (item.checked ? ' is-checked' : '') + ' is-entering';
     li.dataset.itemId = item.id;
     li.dataset.updatedAt = item.updated_at || '';
     li.dataset.addedBy = item.added_by_email || '';
+    li.dataset.category = item.category || 'Other';
     const qty = item.quantity && item.quantity > 1 ? '<span class="qty-badge">×' + Number(item.quantity) + '</span>' : '';
     const by = item.added_by_email
       ? '<span class="meta-dot" aria-hidden="true">·</span><span class="meta-by">added by ' + escapeHtml(item.added_by_email === 'voice-assistant@local' ? 'voice assistant' : item.added_by_email) + '</span>'
@@ -245,7 +248,18 @@
     const thumb = item.image_url
       ? '<img src="' + escapeHtml(item.image_url) + '" alt="" loading="lazy">'
       : '<div class="thumb-fallback" aria-hidden="true">' + escapeHtml((item.name || '?').slice(0, 1).toUpperCase()) + '</div>';
+    const cat = item.category || 'Other';
+    const catOptions = CATEGORY_OPTIONS.map((c) => {
+      const current = c === cat;
+      return `<form method="post" action="/items/${item.id}/category" class="cat-picker-form">
+        <input type="hidden" name="category" value="${escapeHtml(c)}">
+        <button type="submit" class="cat-option ${current ? 'is-current' : ''}" role="menuitemradio" aria-checked="${current ? 'true' : 'false'}">${escapeHtml(c)}</button>
+      </form>`;
+    }).join('');
     li.innerHTML = `
+      <div class="swipe-bg swipe-bg-check" aria-hidden="true"><span class="swipe-bg-label">${item.checked ? '↺ Uncheck' : '✓ Check'}</span></div>
+      <div class="swipe-bg swipe-bg-delete" aria-hidden="true"><span class="swipe-bg-label">Delete ✕</span></div>
+      <div class="item-swipe">
       <form method="post" action="/items/${item.id}/toggle" class="toggle-form">
         <button class="checkbox" type="submit" aria-label="Toggle ${escapeHtml(item.name)}" aria-pressed="${item.checked ? 'true' : 'false'}">
           <span class="checkbox-box">${item.checked ? '✓' : ''}</span>
@@ -254,7 +268,23 @@
       <div class="item-thumb">${thumb}</div>
       <div class="item-body">
         <div class="item-name-row"><span class="item-name">${escapeHtml(item.name)}</span>${qty}</div>
-        <div class="item-meta"><span class="meta-cat">${escapeHtml(item.category || 'Other')}</span>${by}</div>
+        <div class="item-meta">
+          <details class="cat-picker">
+            <summary class="meta-cat-btn" title="Change category" aria-label="Change category for ${escapeHtml(item.name)}">
+              <span class="meta-cat">${escapeHtml(cat)}</span>
+              <span class="meta-cat-caret" aria-hidden="true">▾</span>
+            </summary>
+            <div class="cat-picker-menu" role="menu" aria-label="Choose category">
+              <div class="cat-picker-title">Move to aisle</div>
+              ${catOptions}
+              <form method="post" action="/items/${item.id}/category" class="cat-picker-form cat-picker-auto">
+                <input type="hidden" name="category" value="auto">
+                <button type="submit" class="cat-option cat-option-auto" role="menuitem">Auto (use rules)</button>
+              </form>
+            </div>
+          </details>
+          ${by}
+        </div>
       </div>
       <div class="item-actions">
         <form method="post" action="/items/${item.id}/image-refresh" class="inline-form">
@@ -263,6 +293,7 @@
         <form method="post" action="/items/${item.id}/delete" class="inline-form">
           <button class="icon-btn icon-btn-danger" type="submit" title="Delete" aria-label="Delete">✕</button>
         </form>
+      </div>
       </div>`;
     wireItem(li);
     return li;
@@ -521,6 +552,186 @@
     }
   }
 
+  function wireSwipe(itemEl) {
+    if (itemEl.dataset.swipeWired) return;
+    itemEl.dataset.swipeWired = '1';
+    const surface = itemEl.querySelector('.item-swipe');
+    if (!surface) return;
+
+    let startX = 0, startY = 0, dx = 0, dy = 0, active = false, locked = null;
+    const THRESHOLD = 72;
+    const MAX = 120;
+
+    function interactiveTarget(target) {
+      return !!target.closest('button, a, input, textarea, select, summary, details, .cat-picker-menu, form');
+    }
+
+    function setDx(v) {
+      dx = Math.max(-MAX, Math.min(MAX, v));
+      surface.style.transform = `translateX(${dx}px)`;
+      itemEl.classList.toggle('swipe-hint-check', dx > 18);
+      itemEl.classList.toggle('swipe-hint-delete', dx < -18);
+      itemEl.classList.toggle('swipe-commit-check', dx >= THRESHOLD);
+      itemEl.classList.toggle('swipe-commit-delete', dx <= -THRESHOLD);
+      const checkLabel = itemEl.querySelector('.swipe-bg-check .swipe-bg-label');
+      if (checkLabel) checkLabel.textContent = (itemEl.classList.contains('is-checked') ? 'Uncheck' : 'Check') + (dx >= THRESHOLD ? ' ✓' : '');
+    }
+
+    function reset(animate = true) {
+      if (!animate) surface.style.transition = 'none';
+      surface.style.transform = '';
+      itemEl.classList.remove('swipe-hint-check', 'swipe-hint-delete', 'swipe-commit-check', 'swipe-commit-delete', 'is-dragging');
+      if (!animate) {
+        // force reflow then restore transition
+        surface.getBoundingClientRect();
+        surface.style.transition = '';
+      }
+      dx = 0; dy = 0; locked = null; active = false;
+    }
+
+    itemEl.addEventListener('pointerdown', (e) => {
+      if (!e.isPrimary) return;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      if (interactiveTarget(e.target)) return;
+      if (itemEl.dataset.removing === '1' || itemEl.dataset.busy === '1') return;
+      // Don't start swipe when a category menu is open.
+      if (itemEl.querySelector('.cat-picker[open]')) return;
+      startX = e.clientX;
+      startY = e.clientY;
+      dx = 0; dy = 0; locked = null; active = true;
+      itemEl.classList.add('is-dragging');
+      try { itemEl.setPointerCapture(e.pointerId); } catch (_) {}
+    });
+
+    itemEl.addEventListener('pointermove', (e) => {
+      if (!active) return;
+      const mx = e.clientX - startX;
+      const my = e.clientY - startY;
+      if (locked === null) {
+        if (Math.abs(mx) < 8 && Math.abs(my) < 8) return;
+        locked = Math.abs(mx) > Math.abs(my) ? 'h' : 'v';
+      }
+      if (locked === 'v') {
+        active = false;
+        reset();
+        return;
+      }
+      e.preventDefault();
+      setDx(mx);
+    }, { passive: false });
+
+    async function commit() {
+      const toggleForm = itemEl.querySelector('.toggle-form');
+      const deleteForm = itemEl.querySelector('form[action*="/delete"]');
+      if (dx >= THRESHOLD && toggleForm) {
+        // Visual commit feedback.
+        surface.style.transform = `translateX(${MAX}px)`;
+        itemEl.classList.add('swipe-commit-check');
+        itemEl.dataset.busy = '1';
+        try {
+          await postItemAction(toggleForm, itemEl);
+        } finally {
+          delete itemEl.dataset.busy;
+          reset();
+        }
+        return;
+      }
+      if (dx <= -THRESHOLD && deleteForm) {
+        surface.style.transform = `translateX(${-MAX}px)`;
+        itemEl.classList.add('swipe-commit-delete');
+        itemEl.dataset.busy = '1';
+        try {
+          // postItemAction/delete handler will ask for confirm where appropriate for button submit;
+          // for swipe we confirm here to avoid accidental deletes.
+          const name = itemEl.querySelector('.item-name')?.textContent?.trim() || 'this item';
+          if (!confirm('Delete ' + name + '?')) { reset(); return; }
+          await postItemAction(deleteForm, itemEl);
+        } finally {
+          delete itemEl.dataset.busy;
+          // if item still exists (confirm cancelled / failed), reset position
+          if (document.body.contains(itemEl)) reset();
+        }
+        return;
+      }
+      reset();
+    }
+
+    itemEl.addEventListener('pointerup', async (e) => {
+      if (!active) return;
+      active = false;
+      itemEl.classList.remove('is-dragging');
+      if (locked !== 'h') { reset(); return; }
+      await commit();
+    });
+
+    itemEl.addEventListener('pointercancel', () => { if (active) { active = false; reset(); } });
+  }
+
+  async function postCategoryAction(form) {
+    const url = form.getAttribute('action') || '';
+    const data = new FormData(form);
+    const category = data.get('category') || '';
+    const itemEl = form.closest('.item');
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        body: data,
+        headers: { 'Accept': 'application/json', 'X-Requested-With': 'fetch' },
+        credentials: 'same-origin',
+      });
+      if (!res.ok) {
+        if (res.status === 401) { window.location.href = '/login'; return; }
+        form.submit();
+        return;
+      }
+      const payload = await res.json();
+      if (payload && payload.item) {
+        upsertItem(payload.item, false);
+        if (payload.list) {
+          localStorage.setItem(seenKey, payload.list.version || '');
+          saveJson(stateKey, payload.list);
+        }
+      } else {
+        window.location.reload();
+      }
+    } catch (_) {
+      // Offline: apply category locally and queue it? For now require connectivity.
+      if (offline && !isOnline()) {
+        showToast("You're offline — category changes need a connection.");
+        if (itemEl) {
+          const details = itemEl.querySelector('.cat-picker');
+          if (details) details.open = false;
+        }
+        return;
+      }
+      form.submit();
+    }
+  }
+
+  function wireCategoryForms(itemEl) {
+    itemEl.querySelectorAll('form[action*="/category"]').forEach((form) => {
+      if (form.dataset.wired) return;
+      form.dataset.wired = '1';
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (form.dataset.busy) return;
+        form.dataset.busy = '1';
+        await postCategoryAction(form);
+        delete form.dataset.busy;
+      });
+    });
+
+    // Close other open category pickers when one opens.
+    const details = itemEl.querySelector('.cat-picker');
+    if (details && !details.dataset.wired) {
+      details.dataset.wired = '1';
+      details.addEventListener('toggle', () => {
+        if (!details.open) return;
+        document.querySelectorAll('.cat-picker[open]').forEach((d) => { if (d !== details) d.open = false; });
+      });
+    }
+  }
+
   function wireItem(itemEl) {
     const toggleForm = itemEl.querySelector('.toggle-form');
     if (toggleForm && !toggleForm.dataset.wired) {
@@ -539,13 +750,19 @@
       deleteForm.addEventListener('submit', async (e) => {
         e.preventDefault();
         if (deleteForm.dataset.busy) return;
-        const name = itemEl.querySelector('.item-name')?.textContent?.trim() || 'this item';
-        if (!confirm('Delete ' + name + '?')) return;
+        if (e.submitter && e.submitter.dataset.skipConfirm === '1') {
+          // swipe-triggered submits can opt out
+        } else {
+          const name = itemEl.querySelector('.item-name')?.textContent?.trim() || 'this item';
+          if (!confirm('Delete ' + name + '?')) return;
+        }
         deleteForm.dataset.busy = '1';
         await postItemAction(deleteForm, itemEl);
         delete deleteForm.dataset.busy;
       });
     }
+    wireCategoryForms(itemEl);
+    wireSwipe(itemEl);
   }
 
   function wireAddForm() {
@@ -769,18 +986,112 @@
     }
   }
 
+  function urlBase64ToUint8Array(base64String) {
+    const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+    const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+    const raw = atob(base64);
+    const out = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; ++i) out[i] = raw.charCodeAt(i);
+    return out;
+  }
+
+  async function registerPushIfEnabled() {
+    if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) return;
+    if (Notification.permission !== 'granted') return;
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      let sub = await reg.pushManager.getSubscription();
+      if (!sub) {
+        const keyRes = await fetch('/api/push/public-key', { credentials: 'same-origin', headers: { 'Accept': 'application/json' } });
+        if (!keyRes.ok) return;
+        const { publicKey } = await keyRes.json();
+        if (!publicKey) return;
+        sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlBase64ToUint8Array(publicKey) });
+      }
+      await fetch('/api/push/subscribe', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+        body: JSON.stringify(sub),
+      });
+    } catch (_) {
+      // ignore
+    }
+  }
+
+  async function enableNotifications() {
+    if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+      showToast('Notifications are not supported on this device/browser.');
+      return;
+    }
+    const perm = await Notification.requestPermission();
+    if (perm !== 'granted') {
+      showToast('Notifications were not enabled.');
+      updateNotifyButton();
+      return;
+    }
+    await registerPushIfEnabled();
+    showToast('Notifications enabled for this device.');
+    updateNotifyButton();
+  }
+
+  async function updateNotifyButton() {
+    const btn = document.getElementById('notify-toggle');
+    if (!btn) return;
+    if (!('Notification' in window) || !('PushManager' in window)) {
+      btn.style.display = 'none';
+      return;
+    }
+    if (Notification.permission === 'granted') {
+      btn.textContent = 'Notifications on';
+      btn.classList.add('is-active');
+      btn.disabled = true;
+    } else if (Notification.permission === 'denied') {
+      btn.textContent = 'Notifications blocked';
+      btn.disabled = true;
+    } else {
+      btn.textContent = 'Enable notifications';
+      btn.disabled = false;
+    }
+  }
+
+  function wireNotifyButton() {
+    const btn = document.getElementById('notify-toggle');
+    if (!btn || btn.dataset.wired) return;
+    btn.dataset.wired = '1';
+    btn.addEventListener('click', enableNotifications);
+    updateNotifyButton();
+  }
+
+  function wireCategoryOutsideClose() {
+    if (document.body.dataset.catCloseWired) return;
+    document.body.dataset.catCloseWired = '1';
+    document.addEventListener('pointerdown', (e) => {
+      document.querySelectorAll('.cat-picker[open]').forEach((d) => {
+        if (!d.contains(e.target)) d.open = false;
+      });
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        document.querySelectorAll('.cat-picker[open]').forEach((d) => { d.open = false; });
+      }
+    });
+  }
+
   function start() {
     // Only run on pages that show the list.
     if (!document.querySelector('.list-panel')) return;
     makeToast();
     makeSyncBanner();
     wireExisting();
+    wireNotifyButton();
+    wireCategoryOutsideClose();
     applyHighlights();
     updateSyncBanner();
 
     // Register service worker for offline support.
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {});
+      navigator.serviceWorker.register('/sw.js', { scope: '/' }).then(() => registerPushIfEnabled()).catch(() => {});
     }
 
     // Flush any queued offline actions on load/return.
@@ -789,7 +1100,7 @@
     poll();
     setInterval(poll, pollMs);
     document.addEventListener('visibilitychange', () => {
-      if (!document.hidden) { updateSyncBanner(); flushPending(); poll(); }
+      if (!document.hidden) { updateSyncBanner(); flushPending(); poll(); registerPushIfEnabled(); }
     });
     window.addEventListener('online', () => { updateSyncBanner('syncing'); flushPending(); });
     window.addEventListener('offline', () => { updateSyncBanner(); });

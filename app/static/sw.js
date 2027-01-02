@@ -1,13 +1,13 @@
 /* Starving service worker: offline app shell + resilient list loading. */
-const VERSION = 'starving-20261230a';
+const VERSION = 'starving-20270101a';
 const STATIC_CACHE = `static-${VERSION}`;
 const PAGE_CACHE = `pages-${VERSION}`;
 const APP_SHELL = [
   '/',
-  '/static/app.css?v=20261230a',
-  '/static/offline.js?v=20261230a',
-  '/static/live.js?v=20261230a',
-  '/static/autocomplete.js?v=20261230a',
+  '/static/app.css?v=20270101a',
+  '/static/offline.js?v=20270101a',
+  '/static/live.js?v=20270101a',
+  '/static/autocomplete.js?v=20270101a',
   '/static/manifest.webmanifest',
   '/static/icon.svg',
 ];
@@ -58,6 +58,41 @@ async function staleWhileRevalidate(request, cacheName) {
   }).catch(() => null);
   return cached || (await fetchPromise) || new Response('', { status: 504, statusText: 'Offline' });
 }
+
+self.addEventListener('push', (event) => {
+  let data = {};
+  try { data = event.data ? event.data.json() : {}; } catch (_) {
+    data = { title: 'Starving', body: event.data ? event.data.text() : 'Shopping list updated' };
+  }
+  const title = data.title || 'Starving';
+  const options = {
+    body: data.body || 'Shopping list updated',
+    icon: '/static/icon.svg',
+    badge: '/static/icon.svg',
+    tag: data.tag || 'starving-update',
+    data: { url: data.url || '/' },
+    renotify: false,
+  };
+  event.waitUntil(self.registration.showNotification(title, options));
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const targetUrl = (event.notification.data && event.notification.data.url) || '/';
+  event.waitUntil((async () => {
+    const allClients = await clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const client of allClients) {
+      if ('focus' in client) {
+        await client.focus();
+        if ('navigate' in client) {
+          try { await client.navigate(targetUrl); } catch (_) {}
+        }
+        return;
+      }
+    }
+    if (clients.openWindow) await clients.openWindow(targetUrl);
+  })());
+});
 
 self.addEventListener('fetch', (event) => {
   const { request } = event;
